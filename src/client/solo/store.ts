@@ -1,6 +1,6 @@
 import type { BotMemory, Difficulty } from '../../ai/bot';
 import { newBotMemory } from '../../ai/bot';
-import { replay } from '../../engine';
+import { adoptRules, applyAction, createMatch, LEGACY_RULES, type MatchState } from '../../engine';
 import type { Action } from '../../engine/types';
 import { api } from '../lib/api';
 import { ensureSession } from '../lib/session';
@@ -20,14 +20,24 @@ export interface SoloSave {
   opening?: 'dealer';
   /** `2`: only sixes and sevens can be dried. Older saves allowed any card. */
   ruleset?: 2;
+  /** A match begun when any card could be dried: the action index from which only sixes and sevens can be. */
+  rulesFrom?: number;
 }
 
-/** Rule overrides for a save made under older rules (the server applies the same to its replay check). */
-export const legacyRules = (ruleset: unknown) => (ruleset === 2 ? undefined : { dryLowCardsOnly: false });
-
-/** Options that rebuild this match with `replay`. */
-export function soloOptions(s: SoloSave) {
-  return { target: s.target, seed: s.seed, opening: s.opening ?? 'dealt', rules: legacyRules(s.ruleset) } as const;
+/**
+ * Rebuilds a match from its log, under the rules each part was played with. The server's replay check does the same.
+ * `actions` defaults to the whole log.
+ */
+export function replaySolo(s: SoloSave, actions: readonly Action[] = s.actions): MatchState {
+  const current = s.ruleset === 2;
+  const from = current ? (s.rulesFrom ?? 0) : 0;
+  let state = createMatch({ target: s.target, seed: s.seed, opening: s.opening ?? 'dealt', rules: current && !from ? undefined : LEGACY_RULES }).state;
+  actions.forEach((a, i) => {
+    if (from && i === from) state = adoptRules(state);
+    state = applyAction(state, a).state;
+  });
+  if (from && actions.length <= from) state = adoptRules(state);
+  return state;
 }
 
 const CURRENT = 'spa.solo.current';
@@ -69,13 +79,20 @@ export function loadSolo(): SoloSave | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as SoloSave;
     if (s.v !== 2) return null;
-    // A match in progress moves to the current rules if nothing in it breaks them.
+    // A match begun under the older rules moves to the current ones: from the start if nothing in it breaks them,
+    // otherwise from the next action.
     if (s.ruleset !== 2) {
       try {
-        replay(soloOptions({ ...s, ruleset: 2 }), s.actions);
+        replaySolo({ ...s, ruleset: 2 });
         s.ruleset = 2;
       } catch {
-        /* keep the rules it was played under */
+        try {
+          replaySolo(s);
+          s.ruleset = 2;
+          s.rulesFrom = s.actions.length;
+        } catch {
+          /* an unreadable log: leave it as it is */
+        }
       }
     }
     return s;
@@ -124,6 +141,7 @@ export async function flushResults() {
             target: s.target,
             opening: s.opening,
             ruleset: s.ruleset,
+            rulesFrom: s.rulesFrom,
             difficulty: s.difficulty,
             actions: s.actions,
             opponentName: s.names[1],

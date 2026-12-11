@@ -37,7 +37,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | Final-trick scoring, 7 cutting 6, same-rank low-card chain (mixed 6/7 counts the most recent) | ✅ | same |
 | Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
 | Dry scoring: single, double, triple, quadruple, out-of-order, failure | ✅ | same |
-| Dry limited to sixes and sevens (engine, bots, dry selection); rooms and solo saves from before the rule keep any card | ✅ | `dry.test.ts`, `bots.test.ts`, server integration |
+| Dry limited to sixes and sevens (engine, bots, dry selection); matches in progress before the rule (solo saves, online rooms) move to it from their next action, dropping a high-card dry | ✅ | `dry.test.ts`, `bots.test.ts`, `solo-store.test.ts`, server integration |
 | Ogban: offense tracking, proof, +3/−3, negative scores, round end, review-time claim, match check | ✅ | `ogban.test.ts` |
 | No Ten exchange (non-dealer picks; self and opponent modes), Same Suit blind exchange, repeats | ✅ | `exchange-stock.test.ts` |
 | Stock carry-over, exhaustion, required and voluntary shuffle, played-area clearing | ✅ | same |

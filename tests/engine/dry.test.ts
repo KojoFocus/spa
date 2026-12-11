@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, arrangeDry, DEFAULT_RULES, scoreRound, validDryOrder, viewFor, type CardId, type Seat, type TrickRecord } from '../../src/engine';
+import { adoptRules, applyAction, arrangeDry, DEFAULT_RULES, predatesDryRule, scoreRound, validDryOrder, viewFor, type CardId, type Seat, type TrickRecord } from '../../src/engine';
 import { playTricks, setup } from '../helpers';
 
 const T = (leader: Seat, c0: CardId, c1: CardId, winner: Seat): TrickRecord => ({ leader, cards: [c0, c1], winner });
@@ -101,7 +101,22 @@ describe('dry declarations', () => {
     expect(applyAction(any, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
     const stored = structuredClone(s);
     delete (stored.rules as { dryLowCardsOnly?: boolean }).dryLowCardsOnly;
+    expect(predatesDryRule(stored)).toBe(true);
     expect(applyAction(stored, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
+  });
+
+  it('a match begun under the older rule moves to sixes and sevens, dropping a high-card dry', () => {
+    let s = setup({ hands, starter: 0, rules: { dryLowCardsOnly: false } });
+    s = applyAction(s, { type: 'dry', seat: 0, cards: ['AC', '7H'] }).state;
+    s = adoptRules(s);
+    expect(s.rules.dryLowCardsOnly).toBe(true);
+    expect(s.dry[0]).toBeNull();
+    expect(viewFor(s, 1).opponentDry).toBeNull();
+    expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['AC'] })).toThrow(/sixes and sevens/i);
+    // A dry of sixes and sevens survives the move.
+    let t = setup({ hands, starter: 0, rules: { dryLowCardsOnly: false } });
+    t = adoptRules(applyAction(t, { type: 'dry', seat: 0, cards: ['6S', '7H'] }).state);
+    expect(t.dry[0]!.cards).toEqual(['6S', '7H']);
   });
 
   it('finds a valid arrangement when one exists', () => {

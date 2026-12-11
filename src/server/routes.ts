@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { DIFFICULTIES } from '../ai/bot';
-import { applyAction, createMatch, RuleError, type Action, type GameEvent } from '../engine';
+import { adoptRules, applyAction, createMatch, LEGACY_RULES, RuleError, type Action, type GameEvent } from '../engine';
 import { parseAction } from '../engine/validate';
 import {
   cleanName,
@@ -225,12 +225,15 @@ export function apiRouter(database: Database, manager: RoomManager): Router {
           if (a?.seat !== 0 && a?.seat !== 1) throw new RuleError('badAction', 'Invalid seat');
           return parseAction(a, a.seat as 0 | 1);
         });
-        // Saves without `ruleset: 2` were played when any card could be dried.
-        const rules = b.ruleset === 2 ? undefined : { dryLowCardsOnly: false };
-        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt', rules });
+        // Saves without `ruleset: 2` were played when any card could be dried. With `rulesFrom`, the match began
+        // under those rules and moved to the current ones at that action.
+        const current = b.ruleset === 2;
+        const from = current && Number.isInteger(b.rulesFrom) && b.rulesFrom > 0 && b.rulesFrom <= actions.length ? (b.rulesFrom as number) : 0;
+        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt', rules: current && !from ? undefined : LEGACY_RULES });
         state = start.state;
         events.push(...start.events);
-        for (const a of actions) {
+        for (const [i, a] of actions.entries()) {
+          if (from && i === from) state = adoptRules(state);
           const step = applyAction(state, a);
           state = step.state;
           events.push(...step.events);

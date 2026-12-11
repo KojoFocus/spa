@@ -1,14 +1,13 @@
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DIFFICULTIES, type Difficulty } from '../../ai/bot';
-import { replay } from '../../engine';
 import { CardView } from '../components/CardView';
 import { Segmented, Sheet, Spinner, TargetPicker, Toast, useToast, Wordmark } from '../components/ui';
 import { api } from '../lib/api';
 import { setPrefs, usePrefs } from '../lib/prefs';
 import { navigate } from '../lib/router';
 import { useSession } from '../lib/session';
-import { LEVEL_LABEL, loadSolo, newSoloSave, saveSolo, soloOptions } from '../solo/store';
+import { LEVEL_LABEL, loadSolo, newSoloSave, replaySolo, saveSolo } from '../solo/store';
 
 type SheetKind = 'computer' | 'friends' | 'join' | null;
 
@@ -26,7 +25,7 @@ export function Home() {
   const soloScore = useMemo(() => {
     if (!solo || solo.finishedAt) return null;
     try {
-      const s = replay(soloOptions(solo), solo.actions);
+      const s = replaySolo(solo);
       return s.phase === 'matchEnd' ? null : s.scores;
     } catch {
       return null;

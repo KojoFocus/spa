@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { randomInt, randomUUID } from 'node:crypto';
 import {
+  adoptRules,
   applyAction,
   createMatch,
   dealerOf,
@@ -8,6 +9,7 @@ import {
   normaliseTarget,
   other,
   parseAction,
+  predatesDryRule,
   redactEvent,
   RuleError,
   viewFor,
@@ -142,7 +144,10 @@ export class RoomManager {
     const rows = lock ? await q.for('update') : await q.limit(1);
     if (!rows.length || rows[0].status === 'closed') return null;
     const room = rows[0].snapshot as Room;
-    return room.v === 1 ? room : null;
+    if (room.v !== 1) return null;
+    // Matches stored before the sixes-and-sevens dry rule move to it on load.
+    for (const t of room.tables ?? []) if (t.state && predatesDryRule(t.state)) t.state = adoptRules(t.state);
+    return room;
   }
 
   async require(code: string): Promise<Room> {

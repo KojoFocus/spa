@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotDecision, BotMemory } from '../../ai/bot';
-import { applyAction, dealerOf, needsShuffle, nextDealer, replay, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
+import { applyAction, dealerOf, needsShuffle, nextDealer, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
 import { Table, type ActionInput } from '../components/Table';
 import { Sheet, Toast, useToast } from '../components/ui';
 import { usePrefs } from '../lib/prefs';
 import { navigate } from '../lib/router';
 import { play } from '../lib/sound';
-import { LEVEL_LABEL, loadSolo, newSoloSave, queueResult, saveSolo, soloOptions, type SoloSave } from '../solo/store';
+import { LEVEL_LABEL, loadSolo, newSoloSave, queueResult, replaySolo, saveSolo, type SoloSave } from '../solo/store';
 
 const HUMAN = 0 as const;
 const BOT = 1 as const;
@@ -44,13 +44,12 @@ export function SoloGame() {
 
 function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: SoloSave) => void }) {
   const prefs = usePrefs();
-  const opts = useMemo(() => soloOptions(initial), [initial]);
   const saveRef = useRef<SoloSave>(initial);
   const [state, setState] = useState<MatchState>(() => {
     try {
-      return replay(opts, initial.actions);
+      return replaySolo(initial);
     } catch {
-      return replay(opts, []);
+      return replaySolo(initial, []);
     }
   });
   const [events, setEvents] = useState<{ seq: number; list: GameEvent[] }>({ seq: 0, list: [] });

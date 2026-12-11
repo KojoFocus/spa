@@ -60,7 +60,7 @@ Low-card chain: walking back from the final trick, each consecutive trick that t
 ## 6. Dry
 
 - One Dry action. A player selects one or more cards from their hand in their intended playing order. The first card is shown to the opponent and the rest stay hidden. [spec]
-- Only sixes and sevens can be dried. [owner] Configurable: `rules.dryLowCardsOnly` (default `true`). Rooms and solo matches started before this rule keep the older behaviour, where any card could be dried.
+- Only sixes and sevens can be dried. [owner] Configurable: `rules.dryLowCardsOnly` (default `true`). A match already in progress when this rule arrived moves to it from its next action: a declared dry with a higher card is dropped, and earlier tricks and scores stand.
 - A dry can be declared before a trick begins, meaning no card of the current trick has been played, even when the opponent is due to lead. Once the lead card is on the table, the opportunity for that trick closes. [spec][proto]
 - A declared dry is laid on the table for both players to see before the trick goes on. Against the computer, the player's lead waits until the computer has decided whether to dry. [owner]
 - In the declared order, two consecutive cards may not share a suit unless a card of another suit sits between them: `6♠ 7♠` is invalid, `6♠ 7♥` is valid, `6♠ 7♦ 7♠` is valid. [spec][proto]

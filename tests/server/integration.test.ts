@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyAction, createMatch, nextDealer, rank, viewFor, type Action, type Seat } from '../../src/engine';
 import { decide, newBotMemory } from '../../src/ai/bot';
 import type { RoomView } from '../../src/shared/protocol';
+import { eq } from 'drizzle-orm';
+import { rooms } from '../../src/server/db/schema';
 import { Player, playOut, testServer } from './harness';
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -290,6 +292,20 @@ describe('private two-player match', () => {
     b.disconnect();
   }, 60_000);
 
+  it('moves a match stored before the sixes-and-sevens dry rule to it', async () => {
+    const { a, b, code } = await twoPlayers(30);
+    await a.emit('room:start', { code });
+    // Make the stored match look as it did before the rule existed.
+    const [row] = await srv.database.db.select({ snapshot: rooms.snapshot }).from(rooms).where(eq(rooms.code, code));
+    const snap = row.snapshot as { tables: { state: { rules: Record<string, unknown> } }[] };
+    for (const t of snap.tables) delete t.state.rules.dryLowCardsOnly;
+    await srv.database.db.update(rooms).set({ snapshot: snap }).where(eq(rooms.code, code));
+    const v = (await a.view(code)).myTable!.view;
+    expect(v.rules.dryLowCardsOnly).toBe(true);
+    a.disconnect();
+    b.disconnect();
+  });
+
   it('survives disconnection and a server restart', async () => {
     const { a, b, code } = await twoPlayers(30);
     await a.emit('room:start', { code });
@@ -487,6 +503,13 @@ describe('solo results', () => {
     // Logs played under the current rules verify with the marker.
     const fresh = soloLog(12, 3, 'dealer');
     expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), seed: 12, actions: fresh.actions, ruleset: 2 })).status).toBe(201);
+    // A match that moved to the current rules partway verifies when the high-card dry came before the switch...
+    const dryAt = actions.findIndex((a) => a.type === 'dry');
+    const nextRound = actions.findIndex((a, i) => i > dryAt && a.type === 'next');
+    expect(nextRound).toBeGreaterThan(dryAt);
+    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), ruleset: 2, rulesFrom: nextRound })).status).toBe(201);
+    // ...and not when it came after.
+    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), ruleset: 2, rulesFrom: dryAt })).status).toBe(422);
   });
 });
 
