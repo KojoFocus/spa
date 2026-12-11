@@ -1,0 +1,390 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { applyAction, createMatch, viewFor, type Action, type Seat } from '../../src/engine';
+import { decide, newBotMemory } from '../../src/ai/bot';
+import type { RoomView } from '../../src/shared/protocol';
+import { Player, playOut, testServer } from './harness';
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+let srv: Server;
+
+beforeAll(async () => {
+  srv = await testServer();
+});
+afterAll(async () => {
+  await srv.close();
+  await srv.database.close();
+});
+
+async function twoPlayers(target = 3) {
+  const a = new Player(srv.base, 'Ama');
+  const b = new Player(srv.base, 'Kojo');
+  await a.guest();
+  await b.guest();
+  const created = await a.api<{ code: string }>('/rooms', { kind: 'match', target });
+  expect(created.status).toBe(201);
+  const code = created.data.code;
+  expect((await b.api(`/rooms/${code}/join`, { name: 'Kojo' })).status).toBe(200);
+  await a.connect();
+  await b.connect();
+  return { a, b, code };
+}
+
+/** For every simultaneous pair of views, A must never see B's hidden cards (and vice versa). */
+function hiddenCardCheck(views: Map<Player, RoomView>) {
+  const list = [...views.entries()];
+  for (const [p, v] of list) {
+    const json = JSON.stringify(v);
+    expect(json).not.toMatch(/"(stock|rng|offenses|passwordHash|token)"/);
+    const t = v.myTable;
+    if (!t) continue;
+    const opp = list.find(([q]) => q.id === t.opponentId);
+    if (!opp) continue;
+    const ot = opp[1].myTable!;
+    // Only compare players sitting at the same table (a finished semi-final and a new final use different decks).
+    if (!ot || ot.id !== t.id) continue;
+    const exposed = ot.view.myDry?.[0];
+    for (const card of ot.view.hand) if (card !== exposed && json.includes(`"${card}"`)) { const i = json.indexOf(`"${card}"`); throw new Error(`${p.name} saw ${card}: …${json.slice(Math.max(0, i - 300), i + 40)}…`); }
+  }
+}
+
+describe('health and accounts', () => {
+  it('reports health', async () => {
+    const r = await fetch(srv.base + '/api/health');
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ status: 'ok', database: 'pglite' });
+  });
+
+  it('creates guests with an httpOnly session cookie', async () => {
+    const p = new Player(srv.base, 'Efua');
+    const r = await p.guest();
+    expect(r.status).toBe(201);
+    expect(r.headers.get('set-cookie')).toMatch(/HttpOnly/i);
+    expect(r.headers.get('set-cookie')).toMatch(/SameSite=Lax/i);
+    const me = await p.api<{ user: { displayName: string; isGuest: boolean } }>('/me');
+    expect(me.data.user).toMatchObject({ displayName: 'Efua', isGuest: true });
+    expect(JSON.stringify(me.data)).not.toMatch(/password|token/i);
+  });
+
+  it('registers, logs in elsewhere, merges guest records and links devices', async () => {
+    const phone = new Player(srv.base, 'Yaw');
+    await phone.guest();
+    expect((await phone.api('/auth/register', { username: 'yaw_k', password: 'short' })).status).toBe(400);
+    expect((await phone.api('/auth/register', { username: 'yaw_k', password: 'correct horse' })).status).toBe(200);
+    const laptop = new Player(srv.base, 'Yaw laptop');
+    await laptop.guest();
+    expect((await laptop.api('/auth/login', { username: 'yaw_k', password: 'wrong password' })).status).toBe(401);
+    const ok = await laptop.api<{ user: { id: string; username: string } }>('/auth/login', { username: 'YAW_K', password: 'correct horse' });
+    expect(ok.status).toBe(200);
+    expect(ok.data.user.id).toBe(phone.id);
+    const code = await phone.api<{ code: string }>('/auth/link-code', {});
+    const tablet = new Player(srv.base, 'Tablet');
+    const linked = await tablet.api<{ user: { id: string } }>('/auth/link', { code: code.data.code });
+    expect(linked.data.user.id).toBe(phone.id);
+    // Codes work once.
+    expect((await new Player(srv.base, 'x').api('/auth/link', { code: code.data.code })).status).toBe(400);
+    const dup = new Player(srv.base, 'Other');
+    await dup.guest();
+    expect((await dup.api('/auth/register', { username: 'Yaw_K', password: 'another pass' })).status).toBe(409);
+  });
+});
+
+describe('private two-player match', () => {
+  it('denies access to non-members and non-hosts', async () => {
+    const { a, b, code } = await twoPlayers();
+    const stranger = new Player(srv.base, 'Stranger');
+    await stranger.guest();
+    await stranger.connect();
+    await expect(stranger.view(code)).rejects.toThrow(/join/i);
+    await expect(b.emit('room:start', { code })).rejects.toThrow(/host/i);
+    // Room full.
+    expect((await stranger.api(`/rooms/${code}/join`, { name: 'S' })).status).toBe(409);
+    for (const p of [a, b, stranger]) p.disconnect();
+  });
+
+  it('plays a full match in real time with hidden cards, validation, idempotency and a single record', async () => {
+    const { a, b, code } = await twoPlayers(3);
+    await a.emit('room:start', { code });
+    const va = await a.view(code);
+    const vb = await b.view(code);
+    expect(va.status).toBe('playing');
+    const ta = va.myTable!;
+    // Out-of-turn and seat spoofing are rejected.
+    const waiting = ta.view.phase === 'play' ? (ta.view.turn === ta.seat ? b : a) : null;
+    if (waiting) {
+      const wv = waiting === a ? va : vb;
+      await expect(
+        waiting.emit('game:act', { code, tableId: wv.myTable!.id, actionId: crypto.randomUUID(), action: { type: 'play', card: wv.myTable!.view.hand[0], seat: 1 - wv.myTable!.seat } }),
+      ).rejects.toThrow(/not your turn/i);
+    }
+    // A card the player does not hold is rejected.
+    await expect(a.emit('game:act', { code, tableId: ta.id, actionId: crypto.randomUUID(), action: { type: 'play', card: 'AS' } })).rejects.toThrow();
+    // Duplicate delivery of the same action id is applied once.
+    const mover = ta.view.phase === 'exchange' ? a : ta.view.turn === ta.seat ? a : b;
+    const mv = mover === a ? va : vb;
+    const action =
+      mv.myTable!.view.phase === 'exchange'
+        ? mv.myTable!.view.exchange.reason
+          ? { type: 'keep' }
+          : null
+        : { type: 'play', card: mv.myTable!.view.hand[0] };
+    if (action) {
+      const id = crypto.randomUUID();
+      await mover.emit('game:act', { code, tableId: mv.myTable!.id, actionId: id, action });
+      const seq1 = (await mover.view(code)).myTable!.view.seq;
+      await mover.emit('game:act', { code, tableId: mv.myTable!.id, actionId: id, action });
+      expect((await mover.view(code)).myTable!.view.seq).toBe(seq1);
+    }
+    await playOut(code, [a, b], { check: hiddenCardCheck });
+    const end = await a.view(code);
+    expect(end.myTable!.view.phase).toBe('matchEnd');
+    expect(end.status).toBe('finished');
+    // Raw payloads never carried secrets.
+    for (const json of [...a.payloads, ...b.payloads]) expect(json).not.toMatch(/"(stock|seed|rng|offenses)"/);
+    await srv.manager.flush();
+    await srv.manager.flush();
+    const ra = await a.api<{ matches: { won: boolean; mode: string; oppName: string }[]; summary: { played: number } }>('/records');
+    const rb = await b.api<{ matches: { won: boolean }[]; summary: { played: number } }>('/records');
+    expect(ra.data.summary.played).toBe(1);
+    expect(rb.data.summary.played).toBe(1);
+    expect(ra.data.matches[0]).toMatchObject({ mode: 'friend', oppName: 'Kojo' });
+    expect(ra.data.matches[0].won).toBe(!rb.data.matches[0].won);
+    const h2h = await a.api<{ played: number; wins: number; losses: number }>(`/records/h2h/${b.id}`);
+    expect(h2h.data.played).toBe(1);
+    expect(h2h.data.wins + h2h.data.losses).toBe(1);
+    // Rematch needs both players.
+    await a.emit('game:rematch', { code, tableId: end.myTable!.id });
+    expect((await a.view(code)).myTable!.rematch).toEqual({ me: true, opponent: false });
+    await b.emit('game:rematch', { code, tableId: end.myTable!.id });
+    const again = await a.view(code);
+    expect(again.status).toBe('playing');
+    expect(again.myTable!.id).not.toBe(end.myTable!.id);
+    a.disconnect();
+    b.disconnect();
+  }, 120_000);
+
+  it('lets the round loser deal, with a grace period for the winner', async () => {
+    const { a, b, code } = await twoPlayers(50);
+    await a.emit('room:start', { code });
+    // Play until the first round ends.
+    for (let i = 0; i < 400; i++) {
+      const views = [await a.view(code), await b.view(code)];
+      const ended = views[0].myTable!.view.phase === 'roundEnd';
+      if (ended) break;
+      for (const [p, v] of [
+        [a, views[0]],
+        [b, views[1]],
+      ] as const) {
+        const t = v.myTable!;
+        const d = decide(t.view, 'beginner', p.memory);
+        if (d.action) {
+          const { seat: _s, ...rest } = d.action;
+          void _s;
+          await p.emit('game:act', { code, tableId: t.id, actionId: crypto.randomUUID(), action: rest });
+          break;
+        }
+      }
+    }
+    const va = await a.view(code);
+    const vb = await b.view(code);
+    expect(va.myTable!.view.phase).toBe('roundEnd');
+    const [winner, wv] = va.myTable!.canDeal && !vb.myTable!.canDeal ? [b, vb] : [a, va];
+    const loserView = winner === a ? vb : va;
+    if (loserView.myTable!.view.lastResult!.kind === 'tricks') {
+      const winnerView = winner === a ? va : vb;
+      expect(winnerView.myTable!.canDeal).toBe(false);
+      expect(winnerView.myTable!.dealWaitingText).toMatch(/deals next/);
+      await expect(winner.emit('game:act', { code, tableId: wv.myTable!.id, actionId: crypto.randomUUID(), action: { type: 'next' } })).rejects.toThrow(
+        /deals the next round/,
+      );
+    }
+    a.disconnect();
+    b.disconnect();
+  }, 60_000);
+
+  it('survives disconnection and a server restart', async () => {
+    const { a, b, code } = await twoPlayers(30);
+    await a.emit('room:start', { code });
+    // A few moves.
+    await playOut(code, [a, b], { maxSteps: 6, check: () => undefined }).catch(() => undefined);
+    const before = await a.view(code);
+    // Opponent drops: A sees them offline.
+    b.disconnect();
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await a.view(code)).myTable!.opponentOnline).toBe(false);
+    await b.connect();
+    const rejoined = await b.view(code);
+    expect(rejoined.myTable!.view.seq).toBe(before.myTable!.view.seq);
+    expect((await a.view(code)).myTable!.opponentOnline).toBe(true);
+    // Restart the server on the same database: the room resumes exactly.
+    a.disconnect();
+    b.disconnect();
+    await srv.close();
+    srv = await testServer({ database: srv.database });
+    a.base = b.base = srv.base;
+    await a.connect();
+    const resumed = await a.view(code);
+    expect(resumed.myTable!.view.seq).toBe(before.myTable!.view.seq);
+    expect(resumed.myTable!.view.hand).toEqual(before.myTable!.view.hand);
+    a.disconnect();
+  }, 60_000);
+});
+
+describe('solo results', () => {
+  function soloLog(seed: number, target: number) {
+    let s = createMatch({ target, seed }).state;
+    const actions: Action[] = [];
+    const mem = [newBotMemory(), newBotMemory()];
+    while (s.phase !== 'matchEnd') {
+      let acted = false;
+      for (const seat of [0, 1] as Seat[]) {
+        const d = decide(viewFor(s, seat), 'beginner', mem[seat]);
+        if (d.action) {
+          s = applyAction(s, d.action).state;
+          actions.push(d.action);
+          acted = true;
+          break;
+        }
+      }
+      if (!acted) {
+        const a: Action = { type: 'next', seat: 0, shuffle: s.stock.length < 10 };
+        s = applyAction(s, a).state;
+        actions.push(a);
+      }
+    }
+    return { state: s, actions };
+  }
+
+  it('verifies the log by replay, stores it once and rejects tampering', async () => {
+    const p = new Player(srv.base, 'Solo');
+    await p.guest();
+    const { state, actions } = soloLog(99, 5);
+    const body = { id: crypto.randomUUID(), seed: 99, target: 5, difficulty: 'expert', actions, opponentName: 'Yaa', startedAt: Date.now() - 60_000, finishedAt: Date.now() };
+    expect((await p.api('/solo/results', body)).status).toBe(201);
+    expect((await p.api('/solo/results', body)).status).toBe(200); // idempotent
+    const rec = await p.api<{ matches: { myScore: number; oppScore: number; mode: string; difficulty: string }[]; summary: { played: number } }>('/records?mode=computer');
+    expect(rec.data.summary.played).toBe(1);
+    expect(rec.data.matches[0]).toMatchObject({ mode: 'computer', difficulty: 'expert', myScore: state.scores[0], oppScore: state.scores[1] });
+    // A forged log (cards the player never held) fails verification.
+    const forged = { ...body, id: crypto.randomUUID(), actions: actions.map((a) => (a.type === 'play' ? { ...a, card: '6H' } : a)) };
+    expect((await p.api('/solo/results', forged)).status).toBe(422);
+    // An unfinished log is rejected.
+    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), actions: actions.slice(0, 5) })).status).toBe(422);
+    // Filters and export.
+    expect((await p.api<{ matches: unknown[] }>('/records?mode=friend')).data.matches).toHaveLength(0);
+    expect((await p.api<{ matches: unknown[] }>('/records?opponent=bot:expert')).data.matches).toHaveLength(1);
+    const csv = await fetch(srv.base + '/api/records/export?format=csv', { headers: { cookie: p.cookie } });
+    const text = await csv.text();
+    expect(text.split('\n')[0]).toMatch(/^date,mode,difficulty,opponent,result/);
+    expect(text).toContain('computer,expert,Yaa');
+  });
+});
+
+describe('team matches', () => {
+  it('runs a 2v2 with parallel tables, live standings and one team record', async () => {
+    const ps = ['A1', 'B1', 'A2', 'B2'].map((n) => new Player(srv.base, n));
+    for (const p of ps) await p.guest();
+    const code = (await ps[0].api<{ code: string }>('/rooms', { kind: 'team', teamSize: 2, target: 3, format: 'wins' })).data.code;
+    for (const p of ps.slice(1)) expect((await p.api(`/rooms/${code}/join`, { name: p.name })).status).toBe(200);
+    for (const p of ps) await p.connect();
+    let v = await ps[0].view(code);
+    expect(v.members.map((m) => m.team)).toEqual(['A', 'B', 'A', 'B']);
+    // A fifth player cannot join a full team match.
+    const extra = new Player(srv.base, 'X');
+    await extra.guest();
+    expect((await extra.api(`/rooms/${code}/join`, { name: 'X' })).status).toBe(409);
+    await ps[0].emit('room:start', { code });
+    v = await ps[0].view(code);
+    expect(v.tables).toHaveLength(2);
+    expect(v.team!.mySide).toBe('A');
+    await playOut(code, ps, { check: hiddenCardCheck });
+    v = await ps[1].view(code);
+    expect(v.status).toBe('finished');
+    const st = v.team!.standings;
+    expect(st.decided).toBe(true);
+    expect(st.A.tables + st.B.tables).toBe(2);
+    await srv.manager.flush();
+    await srv.manager.flush();
+    const opts = await ps[0].api<{ teams: { winner: string; tables: { A: number; B: number } }[] }>('/records/options');
+    expect(opts.data.teams).toHaveLength(1);
+    expect(opts.data.teams[0].tables.A + opts.data.teams[0].tables.B).toBe(2);
+    const rec = await ps[0].api<{ summary: { played: number }; matches: { mode: string }[] }>('/records?mode=team');
+    expect(rec.data.summary.played).toBe(1);
+    // Flushing again does not double count.
+    await srv.manager.flush();
+    expect((await ps[0].api<{ teams: unknown[] }>('/records/options')).data.teams).toHaveLength(1);
+    for (const p of ps) p.disconnect();
+  }, 180_000);
+});
+
+describe('tournaments', () => {
+  it('runs a knockout with a bye through to a champion and saves the history', async () => {
+    const ps = ['P1', 'P2', 'P3'].map((n) => new Player(srv.base, n));
+    for (const p of ps) await p.guest();
+    const code = (await ps[0].api<{ code: string }>('/rooms', { kind: 'tournament', entrants: 'individual', capacity: 4, target: 3, seeding: 'registration' })).data
+      .code;
+    for (const p of ps.slice(1)) await p.api(`/rooms/${code}/join`, { name: p.name });
+    for (const p of ps) await p.connect();
+    await ps[0].emit('room:start', { code });
+    let v = await ps[0].view(code);
+    expect(v.tour!.bracket.size).toBe(4);
+    expect(v.tour!.bracket.matches.filter((m) => m.bye)).toHaveLength(1);
+    // Seed 1 (P1) has the bye and waits for the final.
+    expect(v.myTable).toBeNull();
+    await playOut(code, ps, { check: hiddenCardCheck });
+    // The final is created automatically once the semi-final ends.
+    await playOut(code, ps, { check: hiddenCardCheck });
+    v = await ps[0].view(code);
+    expect(v.status).toBe('finished');
+    expect(v.tour!.champion).toBeTruthy();
+    await srv.manager.flush();
+    await srv.manager.flush();
+    const champ = ps.find((p) => p.id === v.tour!.champion)!;
+    const tours = await champ.api<{ tournaments: { finish: string; champion: string }[] }>('/records/options');
+    expect(tours.data.tournaments[0].finish).toBe('champion');
+    for (const p of ps) p.disconnect();
+  }, 180_000);
+
+  it('runs a team knockout: entries form teams, each tie is a team match', async () => {
+    const ps = ['T1', 'T2', 'T3', 'T4'].map((n) => new Player(srv.base, n));
+    for (const p of ps) await p.guest();
+    const code = (await ps[0].api<{ code: string }>('/rooms', { kind: 'tournament', entrants: 'team', teamSize: 2, capacity: 2, target: 3 })).data.code;
+    for (const p of ps.slice(1)) expect((await p.api(`/rooms/${code}/join`, { name: p.name })).status).toBe(200);
+    for (const p of ps) await p.connect();
+    let v = await ps[0].view(code);
+    const entries = new Set(v.members.map((m) => m.entry));
+    expect(entries.size).toBe(2);
+    // A third team does not fit a two-team bracket.
+    await expect(ps[3].emit('room:entry', { code, entry: 'Third team' })).rejects.toThrow(/no room/i);
+    await ps[0].emit('room:start', { code });
+    v = await ps[0].view(code);
+    expect(v.tables).toHaveLength(2);
+    await playOut(code, ps, { check: hiddenCardCheck });
+    v = await ps[0].view(code);
+    expect(v.status).toBe('finished');
+    expect(entries.has(v.tour!.champion)).toBe(true);
+    await srv.manager.flush();
+    await srv.manager.flush();
+    const rec = await ps[0].api<{ tournaments: { finish: string }[]; teams: unknown[] }>('/records/options');
+    expect(rec.data.tournaments).toHaveLength(1);
+    expect(['champion', 'final']).toContain(rec.data.tournaments[0].finish);
+    expect(rec.data.teams).toHaveLength(1);
+    for (const p of ps) p.disconnect();
+  }, 180_000);
+
+  it('lets the host award a walkover for an absent entrant', async () => {
+    const ps = ['H', 'Q', 'R', 'S'].map((n) => new Player(srv.base, n));
+    for (const p of ps) await p.guest();
+    const code = (await ps[0].api<{ code: string }>('/rooms', { kind: 'tournament', capacity: 4, target: 3, seeding: 'registration' })).data.code;
+    for (const p of ps.slice(1)) await p.api(`/rooms/${code}/join`, { name: p.name });
+    for (const p of ps) await p.connect();
+    await ps[0].emit('room:start', { code });
+    const v = await ps[0].view(code);
+    const m = v.tour!.bracket.matches.find((x) => x.status === 'playing' && x.a !== ps[0].id && x.b !== ps[0].id)!;
+    await expect(ps[1].emit('tour:walkover', { code, matchId: m.id, winner: m.a })).rejects.toThrow(/host/i);
+    await ps[0].emit('tour:walkover', { code, matchId: m.id, winner: m.a });
+    const after = await ps[0].view(code);
+    const decided = after.tour!.bracket.matches.find((x) => x.id === m.id)!;
+    expect(decided).toMatchObject({ status: 'done', winner: m.a, walkover: true });
+    for (const p of ps) p.disconnect();
+  }, 60_000);
+});

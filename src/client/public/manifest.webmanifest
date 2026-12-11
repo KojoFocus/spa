@@ -1,0 +1,10 @@
+{
+  "name": "SPA",
+  "short_name": "SPA",
+  "description": "The Ghanaian card game.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#182e29",
+  "theme_color": "#182e29",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,119 @@
+import type { BotMemory, Difficulty } from '../../ai/bot';
+import { newBotMemory } from '../../ai/bot';
+import type { Action } from '../../engine/types';
+import { api } from '../lib/api';
+import { ensureSession } from '../lib/session';
+
+export interface SoloSave {
+  v: 2;
+  id: string;
+  seed: number;
+  target: number;
+  difficulty: Difficulty;
+  actions: Action[];
+  memory: BotMemory;
+  names: [string, string];
+  startedAt: number;
+  finishedAt?: number;
+}
+
+const CURRENT = 'spa.solo.current';
+const PENDING = 'spa.solo.pending';
+
+export const BOT_NAMES: Record<Difficulty, string> = {
+  beginner: 'Ama',
+  intermediate: 'Kofi',
+  expert: 'Yaa',
+  master: 'Nana',
+};
+export const LEVEL_LABEL: Record<Difficulty, string> = {
+  beginner: 'Beginner',
+  intermediate: 'Intermediate',
+  expert: 'Expert',
+  master: 'Master',
+};
+
+export function newSoloSave(target: number, difficulty: Difficulty, myName: string): SoloSave {
+  const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+  return {
+    v: 2,
+    id: crypto.randomUUID(),
+    seed,
+    target,
+    difficulty,
+    actions: [],
+    memory: newBotMemory(),
+    names: [myName || 'You', BOT_NAMES[difficulty]],
+    startedAt: Date.now(),
+  };
+}
+
+export function loadSolo(): SoloSave | null {
+  try {
+    const raw = localStorage.getItem(CURRENT);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as SoloSave;
+    return s.v === 2 ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSolo(s: SoloSave | null) {
+  try {
+    if (s) localStorage.setItem(CURRENT, JSON.stringify(s));
+    else localStorage.removeItem(CURRENT);
+  } catch {
+    /* storage full or unavailable */
+  }
+}
+
+/** Queues a finished solo match for upload; the server verifies it by replaying the action log. */
+export function queueResult(s: SoloSave) {
+  try {
+    const list = JSON.parse(localStorage.getItem(PENDING) || '[]') as SoloSave[];
+    if (!list.some((x) => x.id === s.id)) list.push(s);
+    localStorage.setItem(PENDING, JSON.stringify(list.slice(-50)));
+  } catch {
+    /* ignore */
+  }
+  void flushResults();
+}
+
+let flushing = false;
+export async function flushResults() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    const list = JSON.parse(localStorage.getItem(PENDING) || '[]') as SoloSave[];
+    if (!list.length) return;
+    // Solo results belong to a (guest) account so they follow the player across devices once saved.
+    await ensureSession();
+    const left: SoloSave[] = [];
+    for (const s of list) {
+      try {
+        await api('/solo/results', {
+          body: {
+            id: s.id,
+            seed: s.seed,
+            target: s.target,
+            difficulty: s.difficulty,
+            actions: s.actions,
+            opponentName: s.names[1],
+            startedAt: s.startedAt,
+            finishedAt: s.finishedAt ?? Date.now(),
+          },
+        });
+      } catch (e) {
+        const status = (e as { status?: number }).status ?? 0;
+        // Keep it for later unless the server rejected it as invalid.
+        if (status === 0 || status >= 500 || status === 401 || status === 429) left.push(s);
+      }
+    }
+    localStorage.setItem(PENDING, JSON.stringify(left));
+  } catch {
+    /* ignore */
+  } finally {
+    flushing = false;
+  }
+}

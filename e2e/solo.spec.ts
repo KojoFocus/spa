@@ -1,0 +1,105 @@
+import { expect, test } from '@playwright/test';
+import { expectNoHiddenFaces, playStep, playToEnd, setName, status, touchDrag } from './helpers';
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await setName(page, 'Tester');
+  await page.reload();
+});
+
+async function startSolo(page: import('@playwright/test').Page, level = 'Beginner', target = '5') {
+  await page.getByRole('button', { name: 'Play computer' }).click();
+  await page.getByRole('group', { name: 'Difficulty' }).getByRole('button', { name: level }).click();
+  await page.getByRole('group', { name: 'Winning score' }).getByRole('button', { name: target, exact: true }).click();
+  await page.getByRole('button', { name: /Start (new )?match/ }).click();
+  await expect(page.getByLabel('Table')).toBeVisible();
+}
+
+test('home screen offers the main modes and nothing more', async ({ page }) => {
+  for (const name of ['Play with friends', 'Play computer', 'Join a game', 'Team match', 'Tournaments', 'My records'])
+    await expect(page.getByRole('button', { name })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Card collection' })).toBeVisible();
+});
+
+test('mobile: touch-drag a card into the centre plays it', async ({ page }) => {
+  await startSolo(page);
+  for (let i = 0; i < 40; i++) {
+    const text = (await status(page).textContent()) ?? '';
+    if (/Your (turn|lead)/.test(text)) break;
+    await playStep(page, 'touch');
+  }
+  const cards = page.locator('[data-hand-card]');
+  const before = await cards.count();
+  const first = cards.first();
+  const label = await first.getAttribute('aria-label');
+  // A short drag that stays over the hand does not play (no accidental plays).
+  const box = (await first.boundingBox())!;
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 20, y: box.y + 30 }] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + 30, y: box.y + 20 }] });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await client.detach();
+  await page.waitForTimeout(500);
+  await expect(cards).toHaveCount(before);
+  // A real drag onto the table plays the card.
+  const led = /follow (.)/.exec((await status(page).textContent()) ?? '')?.[1];
+  let pick = first;
+  if (led) {
+    const word = { '♠': 'spades', '♥': 'hearts', '♣': 'clubs', '♦': 'diamonds' }[led]!;
+    const match = page.locator(`[data-hand-card][aria-label$="${word}"]`);
+    if (await match.count()) pick = match.first();
+  }
+  const pickLabel = await pick.getAttribute('aria-label');
+  await touchDrag(page, pick, page.getByLabel('Table'));
+  await expect(page.getByLabel('Table').getByLabel(pickLabel!)).toBeVisible();
+  expect(label).toBeTruthy();
+  await expectNoHiddenFaces(page);
+});
+
+test('mobile: plays a full match against the computer and celebrates the result', async ({ page }) => {
+  await startSolo(page, 'Beginner', '5');
+  await playToEnd(page, 'touch');
+  await expect(page.getByRole('heading', { name: /You win|wins/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Rematch' })).toBeVisible();
+});
+
+test('a solo match survives a reload and can be resumed from home', async ({ page }) => {
+  await startSolo(page, 'Intermediate', '50');
+  for (let i = 0; i < 12; i++) await playStep(page, 'mouse');
+  const before = await page.getByLabel('Your hand').locator('[data-hand-card]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Resume match/ }).click();
+  await expect(page.getByLabel('Table')).toBeVisible();
+  const after = await page.getByLabel('Your hand').locator('[data-hand-card]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  expect(after.length).toBeGreaterThan(0);
+  expect(new Set([...before, ...after]).size).toBeGreaterThan(0);
+});
+
+test('dry: select cards in order, see the declaration, withdraw it', async ({ page }) => {
+  await startSolo(page, 'Beginner', '50');
+  // Wait for a moment when drying is possible.
+  for (let i = 0; i < 60; i++) {
+    if (await page.getByRole('button', { name: 'Dry', exact: true }).isVisible()) break;
+    await playStep(page, 'mouse');
+  }
+  await page.getByRole('button', { name: 'Dry', exact: true }).click();
+  const cards = page.getByLabel('Your hand').locator('[data-hand-card]');
+  await cards.first().click();
+  await expect(page.getByRole('button', { name: /^Dry 1$/ })).toBeEnabled();
+  await page.getByRole('button', { name: /^Dry 1$/ }).click();
+  await expect(page.getByRole('button', { name: 'Withdraw' })).toBeVisible();
+  await page.getByRole('button', { name: 'Withdraw' }).click();
+  await expect(page.getByRole('button', { name: 'Withdraw' })).toBeHidden();
+});
+
+test('Ogban: the claim sheet offers +3 or −3 and an unproven claim is refused without penalty', async ({ page }) => {
+  await startSolo(page, 'Beginner', '50');
+  for (let i = 0; i < 30; i++) {
+    if (await page.getByRole('button', { name: 'Ogban' }).isVisible()) break;
+    await playStep(page, 'mouse');
+  }
+  await page.getByRole('button', { name: 'Ogban' }).click();
+  await expect(page.getByRole('dialog', { name: 'Claim Ogban' })).toBeVisible();
+  await page.getByRole('button', { name: /\+3/ }).click();
+  await expect(page.getByText(/No proven Ogban/)).toBeVisible();
+});

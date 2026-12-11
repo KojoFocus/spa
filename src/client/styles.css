@@ -1,0 +1,336 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-felt: #182e29;
+  --color-felt-deep: #11221e;
+  --color-felt-raised: #203b33;
+  --color-felt-line: rgb(255 255 255 / 0.12);
+  --color-cream: #f5f0e5;
+  --color-paper: #fffaf0;
+  --color-gold: #e8c279;
+  --color-gold-deep: #c59a4a;
+  --color-mist: #b9c8bf;
+  --color-ink: #1d1d1f;
+  --color-suitred: #b52d36;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --ease-card: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root {
+  color-scheme: dark;
+  --card-w: clamp(52px, 16.5vw, 84px);
+  --card-h: calc(var(--card-w) * 1.42);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(120% 80% at 50% 0%, #1f3a33 0%, transparent 60%),
+    radial-gradient(100% 60% at 50% 100%, #10201c 0%, transparent 70%),
+    var(--color-felt);
+  color: var(--color-cream);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.card {
+  position: relative;
+  width: var(--card-w);
+  height: calc(var(--card-w) * 1.42);
+  border-radius: calc(var(--card-w) * 0.1);
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transform-style: preserve-3d;
+}
+.card-face,
+.card-back {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.card-face {
+  background: linear-gradient(160deg, #fffdf6 0%, var(--color-paper) 55%, #f3ecdc 100%);
+  color: var(--color-ink);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.6) inset,
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 4px 10px rgb(0 0 0 / 0.28);
+  overflow: hidden;
+}
+.card-face.red {
+  color: var(--color-suitred);
+}
+.card-face .idx {
+  position: absolute;
+  left: 7%;
+  top: 5%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.95;
+  font-weight: 650;
+  font-size: calc(var(--card-w) * 0.24);
+  letter-spacing: -0.04em;
+}
+.card-face .idx .s {
+  font-size: 0.82em;
+}
+.card-face .idx.br {
+  left: auto;
+  top: auto;
+  right: 7%;
+  bottom: 5%;
+  transform: rotate(180deg);
+}
+.card-face .pip {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--card-w) * 0.5);
+  line-height: 1;
+}
+.card-face .court {
+  font-family: var(--font-display);
+  font-size: calc(var(--card-w) * 0.42);
+  font-weight: 600;
+}
+.card-back {
+  transform: rotateY(180deg);
+  box-shadow:
+    0 0 0 calc(var(--card-w) * 0.05) #ebe1d0 inset,
+    0 0 0 1px rgb(0 0 0 / 0.15),
+    0 4px 10px rgb(0 0 0 / 0.3);
+}
+.card.face-down .card-face {
+  visibility: hidden;
+}
+.card.face-down .card-back {
+  transform: none;
+}
+
+/* Card back themes: classic, kente, adinkra and woven are ported from the 1.1 prototype. */
+.back-classic {
+  background: repeating-linear-gradient(45deg, #795047 0 4px, #a27c69 4px 5px);
+}
+.back-kente {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 8px, #c9a65b88 8px 11px),
+    repeating-linear-gradient(0deg, #563a2c 0 9px, #a56b40 9px 13px, #263f36 13px 20px);
+}
+.back-adinkra {
+  background-color: #343c32;
+  background-image:
+    radial-gradient(ellipse at center, transparent 25%, #c6ab70 27% 32%, transparent 34%),
+    repeating-linear-gradient(45deg, transparent 0 12px, #b39a6222 12px 13px);
+  background-size:
+    18px 22px,
+    auto;
+}
+.back-woven {
+  background:
+    repeating-linear-gradient(45deg, #a18a6d55 0 2px, transparent 2px 5px),
+    repeating-linear-gradient(-45deg, #473e32 0 3px, #76634d 3px 6px);
+}
+.back-minimal {
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 18%, #e8c27955 18.5% 19.5%, transparent 20%),
+    linear-gradient(160deg, #22433a, #163029);
+}
+
+/* Small cards (played pile, records) */
+.card.mini {
+  --card-w: 30px;
+}
+.card.small {
+  --card-w: clamp(38px, 11vw, 52px);
+}
+.card.large {
+  --card-w: clamp(84px, 24vw, 120px);
+}
+
+.card.selected .card-face {
+  box-shadow:
+    0 0 0 2px var(--color-gold),
+    0 8px 18px rgb(0 0 0 / 0.35);
+}
+.card.dimmed .card-face {
+  filter: brightness(0.82) saturate(0.8);
+}
+
+/* ---------------------------------------------------------------- surfaces */
+
+.surface {
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--color-felt-line);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 1.1rem;
+  border-radius: 999px;
+  font-weight: 550;
+  font-size: 0.95rem;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    opacity 0.15s,
+    transform 0.1s;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  color: var(--color-cream);
+  background: transparent;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.4;
+}
+.btn-primary {
+  background: var(--color-cream);
+  border-color: var(--color-cream);
+  color: var(--color-felt);
+}
+.btn-gold {
+  background: linear-gradient(180deg, #f0d08d, var(--color-gold) 60%, var(--color-gold-deep));
+  border-color: transparent;
+  color: #2a1f0b;
+}
+.btn-quiet {
+  border-color: transparent;
+  color: var(--color-mist);
+}
+.btn-sm {
+  min-height: 36px;
+  padding: 0 0.85rem;
+  font-size: 0.85rem;
+}
+
+.field {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 12px;
+  padding: 0 0.9rem;
+  background: rgb(0 0 0 / 0.18);
+  border: 1px solid var(--color-felt-line);
+  color: var(--color-cream);
+  font-size: 1rem;
+}
+.field:focus {
+  outline: none;
+  border-color: var(--color-gold);
+}
+.label {
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-mist);
+}
+
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.2);
+}
+.seg button {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 2px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  white-space: nowrap;
+  color: var(--color-mist);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--color-cream);
+  color: var(--color-felt);
+  font-weight: 600;
+}
+
+/* Golden victory shimmer */
+.gold-text {
+  background: linear-gradient(100deg, #b8862f 0%, #f6dc9b 30%, #e8c279 50%, #fff1c9 65%, #c59a4a 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 3.2s linear infinite;
+}
+@keyframes shimmer {
+  to {
+    background-position: -220% 0;
+  }
+}
+
+.turn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--color-gold);
+  box-shadow: 0 0 0 0 rgb(232 194 121 / 0.6);
+  animation: pulse 1.6s ease-out infinite;
+}
+@keyframes pulse {
+  70% {
+    box-shadow: 0 0 0 8px rgb(232 194 121 / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(232 194 121 / 0);
+  }
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.safe-top {
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gold-text,
+  .turn-dot {
+    animation: none;
+  }
+}
+html[data-reduced-motion='true'] .gold-text,
+html[data-reduced-motion='true'] .turn-dot {
+  animation: none;
+}

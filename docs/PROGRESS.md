@@ -1,0 +1,121 @@
+# Progress tracker
+
+Last updated 2026-12-10.
+
+Status key:
+- ✅ **Done**: implemented and covered by automated tests (Vitest or Playwright).
+- 👁 **Verified manually**: implemented and checked by hand or by screenshot, with no automated assertion.
+- 🟡 **Untested**: implemented, not yet verified.
+- ⬜ **Not done**.
+
+Test totals: **89 Vitest tests** (engine, AI, brackets and teams, server integration) and **10 Playwright tests** (mobile and desktop viewports), all passing. `npm run lint` (ESLint and tsc) is clean, and the production build has been smoke-tested.
+
+## Phases
+
+| Phase | Status |
+|---|---|
+| 1. Audit and architecture | ✅ `docs/AUDIT.md`, `docs/PLAN.md`, `docs/RULES.md`, `CLAUDE.md` |
+| 2. Shared engine and rule tests | ✅ |
+| 3. Home, setup, navigation, solo | ✅ (some visual items 👁) |
+| 4. Computer opponents | ✅ |
+| 5. Two-player multiplayer | ✅ |
+| 6. Accounts and records | ✅ API, 🟡 parts of the UI (see below) |
+| 7. Team matches | ✅ server and sockets, 🟡 browser UI |
+| 8. Tournaments | ✅ server and sockets, 🟡 browser UI |
+| 9. Security, mobile, E2E | ✅ core, see the open items |
+| 10. Deployment preparation | ✅ build and start, health check, docs; 🟡 Dockerfile and external PostgreSQL |
+
+## Feature detail
+
+### Rules engine (`src/engine`)
+| Feature | Status | Evidence |
+|---|---|---|
+| 35-card deck, no duplicates, hierarchy, no trumps | ✅ | `tests/engine/deck-deal.test.ts` |
+| Deal order 3-3-2-2, random first starter, loser starts | ✅ | same |
+| Follow suit not enforced; off-suit cannot win; trick winner leads | ✅ | `tricks-scoring.test.ts` |
+| Final-trick scoring, 7 cutting 6, low-card chain | ✅ | same |
+| Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
+| Dry scoring: single, double, triple, quadruple, out-of-order, failure | ✅ | same |
+| Ogban: offense tracking, proof, +3/−3, negative scores, round end, review-time claim, match check | ✅ | `ogban.test.ts` |
+| No Ten exchange (self, opponent and dealer selection), Same Suit blind exchange, repeats | ✅ | `exchange-stock.test.ts` |
+| Stock carry-over, exhaustion, required and voluntary shuffle, played-area clearing | ✅ | same |
+| Match completion, any target, resign | ✅ | `tricks-scoring.test.ts` |
+| Hidden-information redaction, deterministic replay, 150-match fuzz | ✅ | `views-fuzz.test.ts` |
+
+### Computer opponents (`src/ai`)
+| Feature | Status | Evidence |
+|---|---|---|
+| Bots cannot cheat (decisions depend only on the redacted view) | ✅ | `tests/ai/bots.test.ts` |
+| Four profiles with distinct memory, search, detection and error rates | ✅ | same |
+| Strength ordering: Intermediate beats Beginner 65%, Expert beats Intermediate 83%, Master beats Expert 60% (arena) | ✅ | `bots.test.ts` checks the first two; `scripts/bot-arena.ts` |
+| Ogban detection from public cards; deliberate Ogban at Master (rare) | ✅ detection, 🟡 tactical Ogban | same |
+| Bots dry (heuristic and search-based) | ✅ | same |
+
+### Client
+| Feature | Status | Evidence |
+|---|---|---|
+| Home with the six primary modes; secondary settings and collection | ✅ | `e2e/solo.spec.ts` |
+| Minimal setup sheets; preferences remembered | ✅ / 👁 | e2e plus screenshots |
+| Solo play: drag (mouse and touch), tap twice, keyboard (Enter, Space, arrows) | ✅ | `e2e/solo.spec.ts`, `e2e/online.spec.ts` |
+| Short or accidental drags do not play | ✅ | `e2e/solo.spec.ts` |
+| Resume a solo match after reload; pause, home, resign | ✅ resume, 👁 menu |  |
+| Opponent card flight and flip; trick slides to the pile; earlier rounds face down; summary after the last trick | 👁 | screenshots |
+| Dry UI (ordered selection, exposure, withdraw, dried cards draggable) | ✅ declare and withdraw, 👁 the rest | e2e |
+| Ogban sheet (+3/−3), unproven claim refused | ✅ | e2e |
+| Exchange UI (self-pick, ask the opponent, blind pick sheet) | 🟡 | engine tested, UI not automated |
+| Victory gold effect and fanfare; reduced-motion and sound settings | 👁 | screenshot; sound not automated |
+| Card themes (classic, kente, adinkra, woven, minimal), saved per player | 👁 | screenshot |
+
+### Online
+| Feature | Status | Evidence |
+|---|---|---|
+| Rooms, 6-character codes, invitation link, WhatsApp, join by code or link | ✅ | `e2e/online.spec.ts`, `tests/server/integration.test.ts` |
+| Server-authoritative play, validation, out-of-turn and seat-spoofing rejected | ✅ | integration |
+| Hidden cards never sent to the opponent | ✅ | integration (every payload) and e2e DOM check |
+| Duplicate action ids applied once | ✅ | integration |
+| Reconnection, presence, resume after server restart | ✅ | integration and e2e reload |
+| Loser deals with a grace period for the winner | ✅ | integration |
+| Rematch | ✅ | integration |
+
+### Accounts and records
+| Feature | Status | Evidence |
+|---|---|---|
+| Guest sessions (httpOnly cookie), register, login with guest merge, device link codes | ✅ API, 🟡 Settings UI | integration |
+| Solo results verified by replay, idempotent, forged logs rejected | ✅ | integration |
+| Records summary, streaks, filters (opponent, dates, mode, team, tournament), head-to-head, CSV/JSON export | ✅ API, ✅ head-to-head in e2e, 🟡 filter UI | integration, e2e |
+| Structured game events stored per match | ✅ | written in `recordMatch` |
+
+### Team matches and tournaments
+| Feature | Status | Evidence |
+|---|---|---|
+| 2v2, 3v3, 4v4 lobbies; parallel tables; live standings; one team record; no double counting | ✅ server (2v2 played out), 🟡 3v3/4v4 and browser UI | integration |
+| Individual knockout: seeding, byes, automatic advancement, champion, history | ✅ | integration |
+| Team knockout | ✅ | integration |
+| Host walkover | ✅ | integration |
+| Host awards a table when a player has left | 🟡 | not automated |
+
+### Platform
+| Feature | Status |
+|---|---|
+| `npm install`, `dev`, `build`, `start`, `test`, `lint` | ✅ |
+| Health check, security headers and CSP, rate limits, error handling | ✅ |
+| PostgreSQL through `DATABASE_URL` (node-postgres driver) | 🟡 same schema and migrations; only PGlite was exercised here |
+| Dockerfile | 🟡 not built here (no Docker available) |
+| Legacy `records.json` import | 🟡 |
+
+## Known limitations and next steps
+
+1. Three- and four-player tables: rules unresolved (see `docs/RULES.md` §12).
+2. Online "pause" is leave-and-return (your seat is kept) plus resign. There is no mutual pause.
+3. Horizontal scaling needs a Socket.IO adapter and sticky sessions (see `docs/DEPLOYMENT.md`).
+4. Add Playwright coverage for exchange, team and tournament flows in the browser, and for the account UI.
+5. Commission the original artwork (card backs and branding) to replace the temporary CSS patterns.
+
+## Open rule questions
+
+These are tagged [unconfirmed] in `docs/RULES.md`. Each is a one-line setting in `src/engine/rules.ts`.
+1. **No Ten selection:** what are the dealer-dependent rules? The default is that the requester picks. `'opponent'` and `'dealer'` modes exist.
+2. **Dry order:** must dried cards be played in the declared order? The default is any order (prototype).
+3. **Dry multiplier** for three or more cards: is it ×2? The default is ×2.
+4. **Low-card chain:** do three or more consecutive 6/7 wins all count? The default is the last two only (prototype).
+5. **False Ogban claim:** is there a penalty? The default is none (prototype).
