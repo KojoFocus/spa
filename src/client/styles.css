@@ -486,6 +486,10 @@ button:disabled {
 .tb-deck-centre > * {
   grid-area: 1 / 1;
 }
+.tb-announce {
+  --card-w: calc(var(--tw) * 0.85);
+  z-index: 5;
+}
 .tb-deck-anchor,
 .tb-deck-stack {
   position: relative;

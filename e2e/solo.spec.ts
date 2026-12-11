@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { expectNoHiddenFaces, playStep, playToEnd, setName, status, touchDrag } from './helpers';
+import { ogbanSave } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -48,6 +49,18 @@ test('the first dealer shuffles and deals round 1 on screen', async ({ page }) =
   await expectNoHiddenFaces(page);
 });
 
+test('a caught Ogban replays the evidence: the trick not followed, then the later card of that suit', async ({ page }) => {
+  await page.evaluate((save) => localStorage.setItem('spa.solo.current', save), ogbanSave());
+  await page.goto('/play');
+  await expect(page.getByText('Ogban · You catch Ama')).toBeVisible();
+  const replay = page.getByRole('group', { name: /^Replay: Ama did not follow/ });
+  await expect(replay).toBeVisible();
+  await expect(replay.locator('.card')).toHaveCount(3);
+  await expect(replay.getByText(/^not [♠♥♣♦]$/)).toBeVisible();
+  await expect(replay.getByText(/^had [♠♥♣♦]$/)).toBeVisible();
+  await expect(page.getByText('−3 to Ama.')).toBeVisible();
+});
+
 test('mobile: touch-drag a card into the centre plays it', async ({ page }) => {
   await startSolo(page);
   for (let i = 0; i < 40; i++) {
@@ -84,6 +97,8 @@ test('mobile: touch-drag a card into the centre plays it', async ({ page }) => {
 });
 
 test('mobile: plays a full match against the computer and celebrates the result', async ({ page }) => {
+  // A match to 5 can take eight rounds or more, depending on the deal.
+  test.setTimeout(240_000);
   await startSolo(page, 'Beginner', '5');
   await playToEnd(page, 'touch');
   await expect(page.getByRole('heading', { name: /You win|wins/ })).toBeVisible();

@@ -61,6 +61,7 @@ Low-card chain: walking back from the final trick, each consecutive trick that t
 
 - One Dry action. A player selects one or more cards from their hand in their intended playing order. The first card is shown to the opponent and the rest stay hidden. [spec]
 - A dry can be declared before a trick begins, meaning no card of the current trick has been played, even when the opponent is due to lead. Once the lead card is on the table, the opportunity for that trick closes. [spec][proto]
+- A declared dry is laid on the table for both players to see before the trick goes on. Against the computer, the player's lead waits until the computer has decided whether to dry. [owner]
 - In the declared order, two consecutive cards may not share a suit unless a card of another suit sits between them: `6♠ 7♠` is invalid, `6♠ 7♥` is valid, `6♠ 8♦ 7♠` is valid. [spec][proto]
 - A declaration can be withdrawn at any time during play. A player holds at most one declaration; to change it, withdraw it and declare again before a later trick. [proto]
 - **Success:** the player wins the round, and their last *N* tricks (N = number of declared cards) were all won with declared cards. [proto]
@@ -76,6 +77,7 @@ Low-card chain: walking back from the final trick, each consecutive trick that t
 - An **offense** occurs when a player plays an off-suit card while holding a card of the led suit. The engine records it privately and never shows it to the opponent. [spec][proto]
 - The offense is **proven** when the offender later plays a card of the suit they failed to follow, in the same round. Everything the claimant needs to see is public, so a claim never reveals hidden cards. [spec][proto]
 - The opponent must notice and claim it. A successful claimant chooses: **+3** to their own score, or **−3** to the offender's score. Negative scores are allowed. [spec]
+- After a successful claim both players see the evidence replayed: the trick where the suit was not followed and the later card of that suit. [owner]
 - After a successful claim the round ends immediately. Dry declarations are cleared and all cards go to the discard pile. The next round is dealt from the remaining stock, or after a shuffle. The match is checked for completion. [spec]
 - Each offense can be claimed once. Offenses that are never claimed have no effect. [spec]
 - [decision] Claim window: during play, and during the round-end review before the next deal. A proof can appear in the final trick, so the review window is needed. A claim during the review replaces that round's points. Online, the winner cannot deal until the loser confirms the review or a grace period passes, which gives the loser time to claim.

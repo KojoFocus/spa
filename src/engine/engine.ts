@@ -303,11 +303,14 @@ function play(s: MatchState, seat: Seat, card: CardId, events: GameEvent[]) {
 
   // Ogban bookkeeping. Off-suit play is allowed but recorded when the player held the led suit.
   if (led && suit(card) !== suit(led) && hand.some((c) => suit(c) === suit(led))) {
-    s.offenses.push({ seat, suit: suit(led), trick: trickIndex, card, provenAt: null, claimed: false });
+    s.offenses.push({ seat, suit: suit(led), trick: trickIndex, card, led, provenAt: null, proof: null, claimed: false });
     s.stats[seat].ogbanCommitted++;
   }
   for (const o of s.offenses)
-    if (o.seat === seat && !o.claimed && o.provenAt === null && o.trick < trickIndex && o.suit === suit(card)) o.provenAt = trickIndex;
+    if (o.seat === seat && !o.claimed && o.provenAt === null && o.trick < trickIndex && o.suit === suit(card)) {
+      o.provenAt = trickIndex;
+      o.proof = card;
+    }
 
   s.hands[seat] = hand.filter((c) => c !== card);
   s.trick.cards[seat] = card;
@@ -453,7 +456,17 @@ function claimOgban(s: MatchState, seat: Seat, penalty: 'add' | 'deduct', events
     points: 0,
     lines: [{ label: penalty === 'add' ? 'Ogban · +3 to claimant' : 'Ogban · −3 to offender', points: amount }],
     dries: [],
-    ogban: { claimant: seat, offender, penalty, amount, suit: offense.suit, trick: offense.trick },
+    ogban: {
+      claimant: seat,
+      offender,
+      penalty,
+      amount,
+      suit: offense.suit,
+      trick: offense.trick,
+      ...(offense.led && offense.proof && offense.provenAt !== null
+        ? { evidence: { trick: offense.trick, led: offense.led, card: offense.card, provenAt: offense.provenAt, proof: offense.proof } }
+        : {}),
+    },
     voided: false,
     scores: s.scores.slice(),
     nextStarter: offender,

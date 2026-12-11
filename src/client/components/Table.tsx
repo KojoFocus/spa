@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { cardLabel, sortHand, suit, SUIT_SYMBOL, type CardId } from '../../engine/cards';
 import { validDryOrder } from '../../engine/scoring';
-import { other, type Action, type GameEvent, type RoundResult, type Seat, type TrickRecord } from '../../engine/types';
+import { other, type Action, type GameEvent, type OgbanEvidence, type RoundResult, type Seat, type TrickRecord } from '../../engine/types';
 import type { PlayerView } from '../../engine/view';
 import { reducedMotion } from '../lib/prefs';
 import { play as playSound, vibrate } from '../lib/sound';
@@ -31,8 +31,10 @@ export interface TableProps {
   readyLabel?: string;
   /** Tells a solo controller that the player is mid-selection, so the bot should wait. */
   onSelecting?: (selecting: boolean) => void;
-  /** Tells a solo controller that a shuffle or deal is on screen, so the bot should wait. */
+  /** Tells a solo controller that a shuffle, deal or the opponent's dry is on screen, so the bot should wait. */
   onBusy?: (busy: boolean) => void;
+  /** The player may not act yet: the computer is deciding whether to dry before the trick. */
+  hold?: boolean;
   onMenu: () => void;
   onRematch?: () => void;
   rematchLabel?: string;
@@ -135,12 +137,24 @@ export function Table(props: TableProps) {
   const myLands = useMemo(() => (plan ? plan.cards.filter((c) => c.seat === me).map((c) => c.land) : []), [plan, me]);
   const oppLands = useMemo(() => (plan ? plan.cards.filter((c) => c.seat !== me).map((c) => c.land) : []), [plan, me]);
   const deckCentred = v.phase === 'deal' || dealing;
+
+  // The opponent's dry is laid on the table for a moment, so it is seen before the trick goes on.
+  const oppDry = evSeq !== firstSeq.current ? props.events?.list.find((e) => e.type === 'dryDeclared' && e.seat === opp) : undefined;
+  const [dryShown, setDryShown] = useState(-1);
+  const showDry = !!oppDry && dryShown !== evSeq && !!v.opponentDry && v.phase === 'play';
+  useEffect(() => {
+    if (!oppDry) return;
+    const id = setTimeout(() => setDryShown(evSeq), reduced ? 1400 : 2100);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evSeq, !!oppDry, reduced]);
+
   const deckCount =
     v.phase === 'deal' && v.round === 0 && !dealing ? DECK_SIZE : v.stockCount + (dealing ? plan.cards.length - dealtSoFar : 0);
   useEffect(() => {
-    props.onBusy?.(dealing);
+    props.onBusy?.(dealing || showDry);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dealing]);
+  }, [dealing, showDry]);
 
   // Hold a just-completed trick in the centre briefly before it slides to the side pile.
   // Derived during render so the round summary never flashes before the last trick is shown.
@@ -209,8 +223,8 @@ export function Table(props: TableProps) {
     [props],
   );
 
-  // Nobody plays while the cards are still being dealt.
-  const myTurn = v.phase === 'play' && v.turn === me && !dealing;
+  // Nobody plays while the cards are still being dealt or a dry is being shown.
+  const myTurn = v.phase === 'play' && v.turn === me && !dealing && !showDry && !props.hold;
   const led = v.trick.leader !== me ? v.trick.cards[v.trick.leader] : null;
   const dried = (v.myDry ?? []).filter((c) => v.hand.includes(c));
   const handCards = useMemo(() => sortHand(v.hand.filter((c) => !dried.includes(c))), [v.hand, dried]);
@@ -293,6 +307,7 @@ export function Table(props: TableProps) {
       return `${names[1]} is considering an exchange…`;
     }
     if (v.phase === 'play') {
+      if (showDry && v.opponentDry) return `${names[1]} dries ${v.opponentDry.count === 1 ? 'one card' : `${v.opponentDry.count} cards`}`;
       if (mode === 'dry') return dryError ?? (picks.length ? `Dry ${picks.length} · first card is shown` : 'Select cards in playing order');
       if (linger) return linger.winner === me ? 'You take the trick' : `${names[1]} takes the trick`;
       if (myTurn) return led ? `Your turn · follow ${SUIT_SYMBOL[suit(led)]}` : 'Your lead';
@@ -394,7 +409,7 @@ export function Table(props: TableProps) {
             </AnimatePresence>
           </div>
           <div className="tb-dry">
-            {v.opponentDry && oppDryRemaining > 0 && (
+            {v.opponentDry && oppDryRemaining > 0 && !showDry && (
               <div className="flex flex-col items-center gap-1">
                 <span className="label text-gold">Dry</span>
                 <div className="flex">
@@ -411,7 +426,7 @@ export function Table(props: TableProps) {
         {/* table */}
         <div className="tb-felt-wrap">
           <div ref={tableRef} className="tb-felt" data-live={dragEnabled} aria-label="Table">
-            <div className={`tb-slots transition-opacity duration-300 ${deckCentred ? 'opacity-0' : 'opacity-100'}`}>
+            <div className={`tb-slots transition-opacity duration-300 ${deckCentred || showDry ? 'opacity-0' : 'opacity-100'}`}>
               <div ref={oppSlotRef} className="tb-slot" style={{ zIndex: 1 }}>
                 {centre[opp] ? (
                   <TableCard card={centre[opp]!} layoutId={lid(centre[opp]!)} oppHandRef={oppHandRef} slotRef={oppSlotRef} reduced={reduced} />
@@ -425,6 +440,31 @@ export function Table(props: TableProps) {
             </div>
             {/* the stock: beside the play, or in the middle while it is shuffled and dealt */}
             <div className="tb-deck">{!deckCentred && deckCount > 0 && <DeckStack count={deckCount} />}</div>
+            {showDry && v.opponentDry && (
+              <div className="tb-deck-centre tb-announce">
+                <motion.div
+                  className="flex flex-col items-center gap-2"
+                  initial={reduced ? false : { opacity: 0, y: -16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, ease: 'easeOut' }}
+                >
+                  <span className="label text-gold">Dry</span>
+                  <div className="flex">
+                    {v.opponentDry.exposed && <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} />}
+                    {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
+                      <CardView
+                        key={`ad${i}`}
+                        card={null}
+                        initial={reduced ? false : { opacity: 0, x: -20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.12 * (i + 1), duration: 0.25 }}
+                        style={{ marginLeft: 'calc(var(--card-w) * -0.55)' }}
+                      />
+                    ))}
+                  </div>
+                </motion.div>
+              </div>
+            )}
             {deckCentred && (
               <div className="tb-deck-centre">
                 <div ref={deckAnchorRef} className="tb-deck-anchor" aria-hidden />
@@ -894,6 +934,86 @@ function ExchangeControls({
   );
 }
 
+/**
+ * The Ogban evidence, played again: the trick where the led suit was not followed, then the later card of that suit
+ * that proves it was held. Plays once when the round ends; Replay shows it again.
+ */
+function OgbanReplay({ evidence, offender, me, names }: { evidence: OgbanEvidence; offender: Seat; me: Seat; names: [string, string] }) {
+  const [run, setRun] = useState(0);
+  const reduced = reducedMotion();
+  const who = offender === me ? 'You' : names[1];
+  const leader = offender === me ? names[1] : 'You';
+  const sym = SUIT_SYMBOL[suit(evidence.led)];
+  const steps = reduced ? [0, 0, 0, 0] : [0.25, 0.95, 1.85, 2.4];
+  useEffect(() => {
+    if (reduced) return;
+    playSound('lay', steps[0] + 0.12);
+    playSound('lay', steps[1] + 0.12);
+    playSound('lay', steps[2] + 0.12);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run, reduced]);
+  const card = (c: CardId, at: number, caption: string, mark: boolean) => (
+    <div className="flex flex-col items-center gap-1">
+      <CardView
+        card={c}
+        size="small"
+        selected={mark}
+        initial={reduced ? false : { opacity: 0, y: -14, rotateY: 180 }}
+        animate={{ opacity: 1, y: 0, rotateY: 0 }}
+        transition={{ delay: at, duration: 0.35, ease: 'easeOut' }}
+        style={{ transformPerspective: 600 }}
+      />
+      <motion.span
+        className={`text-[11px] leading-none ${mark ? 'text-gold' : 'text-mist'}`}
+        initial={reduced ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: at + 0.25 }}
+      >
+        {caption}
+      </motion.span>
+    </div>
+  );
+  return (
+    <div className="mt-3" role="group" aria-label={`Replay: ${who} did not follow ${SUIT_WORD[suit(evidence.led)]} in trick ${evidence.trick + 1}, then played ${cardLabel(evidence.proof)} in trick ${evidence.provenAt + 1}`}>
+      <div key={run} className="flex items-start justify-center gap-3">
+        <div className="flex flex-col items-center gap-1.5">
+          <span className="label">Trick {evidence.trick + 1}</span>
+          <div className="flex gap-1.5">
+            {card(evidence.led, steps[0], `${leader} led`, false)}
+            {card(evidence.card, steps[1], `not ${sym}`, true)}
+          </div>
+        </div>
+        <motion.span
+          className="self-center pt-4 text-mist"
+          aria-hidden
+          initial={reduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: steps[2] - 0.3 }}
+        >
+          →
+        </motion.span>
+        <div className="flex flex-col items-center gap-1.5">
+          <span className="label">Trick {evidence.provenAt + 1}</span>
+          {card(evidence.proof, steps[2], `had ${sym}`, true)}
+        </div>
+      </div>
+      {!reduced && (
+        <div className="mt-1 flex justify-center">
+          <motion.button
+            className="btn btn-quiet btn-sm"
+            onClick={() => setRun((r) => r + 1)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: steps[3] }}
+          >
+            Replay
+          </motion.button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RoundSummary({
   result,
   me,
@@ -916,6 +1036,7 @@ function RoundSummary({
   readyLabel?: string;
 }) {
   const nameOf = (s: Seat) => (s === me ? 'You' : names[1]);
+  const objectOf = (s: Seat) => (s === me ? 'you' : names[1]);
   const total = result.lines.reduce((a, l) => a + l.points, 0);
   const title =
     result.kind === 'ogban'
@@ -933,10 +1054,14 @@ function RoundSummary({
     >
       <p className={`font-display text-xl ${result.winner === me ? 'text-gold' : 'text-cream'}`}>{title}</p>
       {result.kind === 'ogban' ? (
-        <p className="mt-1 text-sm text-mist">
-          Failed to follow {SUIT_WORD[result.ogban!.suit]} in trick {result.ogban!.trick + 1}. {result.ogban!.penalty === 'add' ? '+3' : '−3'}{' '}
-          {result.ogban!.penalty === 'add' ? `to ${nameOf(result.ogban!.claimant).toLowerCase()}` : `to ${nameOf(result.ogban!.offender).toLowerCase()}`}.
-        </p>
+        <>
+          <p className="mt-1 text-sm text-mist">
+            {result.ogban!.evidence ? '' : `Failed to follow ${SUIT_WORD[result.ogban!.suit]} in trick ${result.ogban!.trick + 1}. `}
+            {result.ogban!.penalty === 'add' ? '+3' : '−3'}{' '}
+            to {result.ogban!.penalty === 'add' ? objectOf(result.ogban!.claimant) : objectOf(result.ogban!.offender)}.
+          </p>
+          {result.ogban!.evidence && <OgbanReplay evidence={result.ogban!.evidence} offender={result.ogban!.offender} me={me} names={names} />}
+        </>
       ) : (
         <ul className="mt-2 space-y-0.5 text-sm text-mist">
           {result.lines.map((l, i) => (

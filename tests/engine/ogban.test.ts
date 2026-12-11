@@ -48,6 +48,9 @@ describe('Ogban', () => {
     expect(r.state.scores).toEqual([0, 3]);
     expect(r.state.phase).toBe('roundEnd');
     expect(r.state.lastResult).toMatchObject({ kind: 'ogban', winner: 1, nextStarter: 0 });
+    // The evidence for the replay: trick 1 led AH, 9C played instead; the 7H in trick 3 proves the heart was held.
+    expect(r.state.lastResult!.ogban!.evidence).toEqual({ trick: 0, led: 'AH', card: '9C', provenAt: 2, proof: '7H' });
+    expect(viewFor(r.state, 0).lastResult!.ogban!.evidence).toEqual(r.state.lastResult!.ogban!.evidence);
     expect(r.state.hands).toEqual([[], []]);
     expect(r.state.dry).toEqual([null, null]);
     assertConservation(r.state);

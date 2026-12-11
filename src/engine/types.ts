@@ -37,9 +37,25 @@ export interface Offense {
   trick: number;
   /** The off-suit card that was played. */
   card: CardId;
+  /** The card that was led. Absent in matches saved before it was recorded. */
+  led?: CardId;
   /** Trick index at which the offender played the suit later, proving the offense. */
   provenAt: number | null;
+  /** The card of the led suit that proved it. */
+  proof?: CardId | null;
   claimed: boolean;
+}
+
+/** What a successful Ogban claim shows both players: all of it was played face up. */
+export interface OgbanEvidence {
+  /** 0-based index of the trick where the led suit was not followed. */
+  trick: number;
+  led: CardId;
+  /** The off-suit card played instead. */
+  card: CardId;
+  /** 0-based index of the later trick where the offender played the suit. */
+  provenAt: number;
+  proof: CardId;
 }
 
 export interface BlindRequest {
@@ -84,7 +100,16 @@ export interface RoundResult {
   points: number;
   lines: ScoreLine[];
   dries: DryOutcome[];
-  ogban: { claimant: Seat; offender: Seat; penalty: OgbanPenalty; amount: number; suit: Suit; trick: number } | null;
+  ogban: {
+    claimant: Seat;
+    offender: Seat;
+    penalty: OgbanPenalty;
+    amount: number;
+    suit: Suit;
+    trick: number;
+    /** For the replay. Absent in matches saved before it was recorded. */
+    evidence?: OgbanEvidence;
+  } | null;
   /** True when a later Ogban claim replaced this trick result. */
   voided: boolean;
   scores: number[];

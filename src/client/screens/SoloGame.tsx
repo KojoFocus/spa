@@ -57,8 +57,20 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
   const [paused, setPaused] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [thinking, setThinking] = useState(false);
-  // True while the table shows a shuffle or deal: the computer waits for it, as a person would.
+  // True while the table shows a shuffle, a deal or a dry: the computer waits for it, as a person would.
   const [busy, setBusy] = useState(false);
+  // Before the player leads a trick, the computer may still declare a dry (it only does with three cards or fewer).
+  // The player's lead waits until it has decided, so a dry is always on the table before the trick begins.
+  const dryKey = `${state.round}:${state.tricks.length}`;
+  const [dryChecked, setDryChecked] = useState<string | null>(null);
+  const mayDry =
+    state.phase === 'play' &&
+    state.turn === HUMAN &&
+    state.trick.cards.every((c) => c === null) &&
+    !state.dry[BOT] &&
+    state.hands[BOT].length > 0 &&
+    state.hands[BOT].length <= 3;
+  const holdForDry = mayDry && dryChecked !== dryKey;
   const toast = useToast();
   const workerRef = useRef<Worker | null>(null);
   const reqId = useRef(0);
@@ -112,6 +124,7 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
       const { decision, memory } = e.data;
       if (!decision.action) {
         setThinking(false);
+        setDryChecked(`${state.round}:${state.tricks.length}`);
         saveRef.current = { ...saveRef.current, memory };
         return;
       }
@@ -128,12 +141,13 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
       }, wait);
     };
     w.addEventListener('message', onMessage);
-    setThinking(state.phase === 'play' && state.turn === BOT);
+    setThinking(state.phase === 'play' && (state.turn === BOT || holdForDry));
     w.postMessage({ id, view, level: saveRef.current.difficulty, memory: saveRef.current.memory });
     return () => {
       w.removeEventListener('message', onMessage);
       if (timer) clearTimeout(timer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, paused, selecting, busy, commit, events.list]);
 
   // When the computer is the first dealer, it shuffles and deals round 1.
@@ -187,6 +201,7 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
         readyLabel="Next round"
         onSelecting={setSelecting}
         onBusy={setBusy}
+        hold={holdForDry}
         onMenu={() => setPaused(true)}
         onRematch={rematch}
         onHome={home}

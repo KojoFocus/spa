@@ -6,13 +6,15 @@ import { getPrefs } from './prefs';
  * is gathered. Each one is filtered noise shaped like the real thing, a little table resonance and a short room, with
  * small random variations so repeats never sound identical. Everything respects the sound preference.
  */
-export type SoundName = 'slap' | 'slam' | 'riffle' | 'deal' | 'sweep' | 'select' | 'dry' | 'ogban' | 'error' | 'victory';
+export type SoundName = 'slap' | 'slam' | 'lay' | 'riffle' | 'deal' | 'sweep' | 'select' | 'dry' | 'ogban' | 'error' | 'victory';
 
 interface Bus {
   ctx: AudioContext;
   out: GainNode;
   room: GainNode;
   noise: AudioBuffer;
+  /** A single-sample click, to ring the table's modes. */
+  click: AudioBuffer;
 }
 
 let bus: Bus | null = null;
@@ -39,7 +41,9 @@ function getBus(): Bus | null {
     const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    bus = { ctx, out, room, noise };
+    const click = ctx.createBuffer(1, 2, ctx.sampleRate);
+    click.getChannelData(0)[0] = 1;
+    bus = { ctx, out, room, noise, click };
   }
   if (bus.ctx.state === 'suspended') bus.ctx.resume().catch(() => undefined);
   return bus;
@@ -105,33 +109,106 @@ function burst(b: Bus, at: number, o: BurstOpts) {
   src.start(at, Math.random() * 0.8, o.dur + 0.05);
 }
 
-/** The table answering: a short, falling low tone. */
-function thump(b: Bus, at: number, freq: number, dur: number, gain: number, wet = 0.6) {
+interface HitOpts {
+  gain: number;
+  /** Decay time constant in seconds: the sound falls to about 2% after 4 × tau. */
+  tau: number;
+  /** Filters, applied in turn. */
+  hp?: number;
+  lp?: number;
+  bp?: number;
+  q?: number;
+  wet?: number;
+  pan?: number;
+}
+
+/** An impact: a burst of noise that starts at once and dies away exponentially, the way struck things do. */
+function hit(b: Bus, at: number, o: HitOpts): AudioNode {
   const { ctx } = b;
-  const o = ctx.createOscillator();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(freq * 1.7, at);
-  o.frequency.exponentialRampToValueAtTime(freq, at + 0.025);
+  const src = ctx.createBufferSource();
+  src.buffer = b.noise;
+  let node: AudioNode = src;
+  const filter = (type: BiquadFilterType, freq: number, q: number) => {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    node = node.connect(f);
+  };
+  if (o.hp) filter('highpass', o.hp, 0.7);
+  if (o.bp) filter('bandpass', o.bp, o.q ?? 0.8);
+  if (o.lp) filter('lowpass', o.lp, 0.7);
   const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + 0.003);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o.connect(g);
-  route(b, g, wet, 0);
-  o.start(at);
-  o.stop(at + dur + 0.03);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(o.gain, at + 0.0006);
+  g.gain.setTargetAtTime(0, at + 0.0006, o.tau);
+  node.connect(g);
+  route(b, g, o.wet ?? 0.3, o.pan ?? 0);
+  src.start(at, Math.random() * 0.8, o.tau * 7 + 0.01);
+  return g;
 }
 
-/** A card landing flat on the table. `force` 0..1. */
+/**
+ * Wood answering a blow: a click rings a few of the table's modes, each dying away within tens of milliseconds.
+ * Low modes sound like a heavy hand; higher ones like a card. `gain` is the loudest mode's peak.
+ */
+function knock(b: Bus, at: number, gain: number, modes: readonly (readonly [freq: number, q: number, level: number])[], wet = 0.35) {
+  const { ctx } = b;
+  const src = ctx.createBufferSource();
+  src.buffer = b.click;
+  for (const [freq, q, level] of modes) {
+    const fr = vary(freq, 0.06);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = fr;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    // A click rings a band-pass at about (2π f / Q) / sampleRate: scale so `level` is the ring's peak.
+    g.gain.value = (gain * level * q * ctx.sampleRate) / (2 * Math.PI * fr);
+    src.connect(f).connect(g);
+    route(b, g, wet, 0);
+  }
+  src.start(at);
+}
+
+/** A tabletop under a card: light and quick. */
+const TABLE: readonly (readonly [number, number, number])[] = [
+  [230, 9, 1],
+  [520, 12, 0.75],
+  [1150, 14, 0.45],
+];
+/** A tabletop under a fist or a hard slam: lower and fuller. */
+const TABLE_DEEP: readonly (readonly [number, number, number])[] = [
+  [125, 7, 1],
+  [290, 10, 0.8],
+  [640, 13, 0.5],
+];
+
+/**
+ * A card brought down flat on a table, the way Spar is played: the crack of the card's face on the wood, its far
+ * edge settling a moment later, the air it pushes out and the table's short knock. `force` 0..1.
+ */
 function slap(b: Bus, at: number, force: number) {
-  burst(b, at, { dur: 0.014, gain: 0.32 * force, freq: 5200, type: 'highpass', q: 0.5, wet: 0.4 });
-  burst(b, at, { dur: vary(0.055 + 0.04 * force), gain: vary(0.6 * force), freq: vary(2300 - 700 * force), q: 0.7 });
-  thump(b, at, vary(150 - 50 * force, 0.06), 0.06 + 0.1 * force, 0.18 + 0.5 * force);
+  const f = force;
+  // The air in front of the card, just before it lands.
+  const pre = Math.max(b.ctx.currentTime + 0.002, at - 0.045);
+  if (at - pre > 0.02) burst(b, pre, { dur: at - pre, gain: 0.02 + 0.03 * f, freq: 1500, to: 3500, q: 0.7, attack: at - pre - 0.004, wet: 0.1 });
+  // The crack: very short.
+  hit(b, at, { gain: vary(0.18 + 0.18 * f), tau: 0.0012, hp: 1500, lp: 6500, wet: 0.15 });
+  // The face of the card meeting the wood: a flat, papery smack.
+  hit(b, at, { gain: vary(0.5 + 0.5 * f), tau: 0.005 + 0.004 * f, hp: 300, bp: vary(1300 - 250 * f), q: 0.7, lp: 4500, wet: 0.3 });
+  // The far edge settles a few milliseconds later.
+  hit(b, at + vary(0.008, 0.35), { gain: vary(0.12 + 0.1 * f, 0.25), tau: 0.0018, hp: 900, bp: vary(2200), q: 0.9, lp: 6000, wet: 0.2 });
+  // Air squeezed out from under the card.
+  hit(b, at + 0.002, { gain: 0.12 + 0.14 * f, tau: 0.01, lp: 600, wet: 0.2 });
+  // The table.
+  knock(b, at, 0.05 + 0.1 * f, TABLE);
 }
 
+/** The deck or a card tapped lightly on the table. */
 function tap(b: Bus, at: number, gain: number) {
-  burst(b, at, { dur: 0.018, gain, freq: vary(3000), q: 1.1, wet: 0.5 });
-  thump(b, at, vary(190), 0.035, gain * 0.5, 0.3);
+  hit(b, at, { gain: gain * 1.4, tau: 0.003, hp: 500, bp: vary(2000), q: 0.7, lp: 5000, wet: 0.35 });
+  knock(b, at, gain * 0.35, TABLE, 0.25);
 }
 
 /** Two halves of the deck riffled together, the bridge and two taps to square it. About one second. */
@@ -159,8 +236,7 @@ function riffle(b: Bus, at: number) {
 /** A card flicked off the deck and sliding across the cloth. */
 function flick(b: Bus, at: number) {
   burst(b, at, { dur: vary(0.1), gain: vary(0.24), freq: vary(4200), to: 1600, q: 1.1, attack: 0.02, wet: 0.35 });
-  burst(b, at + 0.085, { dur: 0.03, gain: vary(0.2), freq: vary(2400), q: 0.9, wet: 0.4 });
-  thump(b, at + 0.085, vary(170), 0.03, 0.05, 0.2);
+  hit(b, at + 0.085, { gain: vary(0.22), tau: 0.004, hp: 600, bp: vary(2400), q: 0.8, wet: 0.3 });
 }
 
 export function play(name: SoundName, delay = 0) {
@@ -175,10 +251,14 @@ export function play(name: SoundName, delay = 0) {
       slap(b, t, vary(0.55, 0.15));
       break;
     case 'slam':
-      // The last card is brought down hard: louder, deeper, and the table rattles.
+      // The last card is brought down hard, the hand hitting the table with it.
       slap(b, t, 1);
-      thump(b, t + 0.012, 92, 0.22, 0.55, 0.9);
-      burst(b, t + 0.01, { dur: 0.12, gain: 0.12, freq: 900, q: 0.6, wet: 1 });
+      hit(b, t + 0.004, { gain: 0.3, tau: 0.012, hp: 120, bp: 650, q: 0.5, lp: 3000, wet: 0.4 });
+      knock(b, t + 0.004, 0.22, TABLE_DEEP, 0.5);
+      break;
+    case 'lay':
+      // A card put down gently, as when showing what was played.
+      slap(b, t, 0.22);
       break;
     case 'riffle':
       riffle(b, t);
@@ -201,13 +281,13 @@ export function play(name: SoundName, delay = 0) {
       break;
     case 'ogban':
       // Knuckles on the table.
-      for (const dt of [0, 0.15]) {
-        thump(b, t + dt, 105, 0.12, 0.7, 0.8);
-        burst(b, t + dt, { dur: 0.025, gain: 0.35, freq: 1300, q: 0.9, wet: 0.6 });
+      for (const dt of [0, 0.16]) {
+        hit(b, t + dt, { gain: 0.25, tau: 0.004, hp: 300, bp: 1100, q: 0.7, lp: 4000, wet: 0.35 });
+        knock(b, t + dt, 0.3, TABLE_DEEP, 0.5);
       }
       break;
     case 'error':
-      thump(b, t, 160, 0.05, 0.16, 0.3);
+      knock(b, t, 0.08, TABLE, 0.2);
       break;
     case 'victory':
       // Optional (Settings): a short, warm chord.
