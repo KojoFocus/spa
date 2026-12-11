@@ -57,6 +57,21 @@ export const rooms = pgTable(
   (t) => [uniqueIndex('rooms_code').on(t.code), index('rooms_status').on(t.status)],
 );
 
+/**
+ * Who is watching a room, per socket. Server instances share it, so presence is correct whichever instance a
+ * player's connection reaches. Rows are refreshed by the client's periodic watch and count as online while fresh.
+ */
+export const roomPresence = pgTable(
+  'room_presence',
+  {
+    socketId: text('socket_id').notNull(),
+    code: text('code').notNull(),
+    userId: uuid('user_id').notNull(),
+    seenAt: ts('seen_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.socketId, t.code] }), index('room_presence_code').on(t.code), index('room_presence_seen').on(t.seenAt)],
+);
+
 export const matches = pgTable(
   'matches',
   {

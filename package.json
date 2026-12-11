@@ -11,6 +11,7 @@
     "dev": "tsx watch --clear-screen=false --ignore ./src/client/** --ignore ./.data/** src/server/index.ts",
     "build": "vite build && node scripts/build-server.mjs",
     "start": "node dist/server/index.js",
+    "vercel-build": "node scripts/vercel-build.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

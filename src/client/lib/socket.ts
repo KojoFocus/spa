@@ -5,7 +5,8 @@ let socket: Socket | null = null;
 
 export function getSocket(): Socket {
   if (!socket) {
-    socket = io({ path: '/socket.io', withCredentials: true, transports: ['websocket', 'polling'], autoConnect: false });
+    // WebSocket only: serverless hosts cannot keep long-polling sessions on one instance.
+    socket = io({ path: '/api/socket.io', withCredentials: true, transports: ['websocket'], autoConnect: false });
     socket.on('connect_error', async (err) => {
       if (err.message === 'unauthorized') {
         try {

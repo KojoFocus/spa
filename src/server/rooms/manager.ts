@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { randomInt, randomUUID } from 'node:crypto';
 import {
   applyAction,
@@ -13,8 +13,8 @@ import {
   type GameEvent,
   type Seat,
 } from '../../engine';
-import type { DB } from '../db/client';
-import { matchPlayers, rooms } from '../db/schema';
+import type { Database, DB } from '../db/client';
+import { matchPlayers, roomPresence, rooms } from '../db/schema';
 import { recordMatch, recordTeamMatch, recordTournament, type MatchMode } from '../records';
 import { champion, finish, finishFor, findMatch, generateBracket, seedEntrants } from './bracket';
 import { pairTables, teamStandings, type TeamSide } from './teams';
@@ -33,9 +33,21 @@ export class RoomError extends Error {
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from({ length: 6 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
 const MAX_ACTION_IDS = 300;
+/** NOTIFY channel. Payloads are `CODE:rev` after a change and `CODE:p` after a presence change. */
+const CHANNEL = 'spa_rooms';
+/** A player counts as online while one of their connections has checked in this recently (clients check in every 20s). */
+const PRESENCE_TTL = sql`now() - interval '45 seconds'`;
+
+const normaliseCode = (code: string) => {
+  const c = code.toUpperCase();
+  return /^[A-Z0-9]{4,8}$/.test(c) ? c : null;
+};
+const notFound = () => new RoomError('roomNotFound', 'No game found with that code.', 404);
 
 export interface ManagerOptions {
   db: DB;
+  /** Cross-instance change notifications. Without it, only clients of this instance hear about changes immediately. */
+  listen?: Database['listen'];
   dealGraceMs: number;
   now?: () => number;
   log?: (msg: string, err?: unknown) => void;
@@ -52,15 +64,22 @@ export interface CreateRoomInput {
   name?: unknown;
 }
 
+/**
+ * Rooms live in the database, so any server instance can serve any player. Each change runs in a transaction holding
+ * the room's row lock, bumps `rev` and sends a NOTIFY; every instance then pushes fresh views to its own sockets.
+ */
 export class RoomManager {
-  private rooms = new Map<string, Room>();
-  private loading = new Map<string, Promise<Room | null>>();
-  private presence = new Map<string, Map<string, number>>();
-  private dirty = new Set<string>();
-  private flushTimer: ReturnType<typeof setTimeout> | null = null;
-  private flushing: Promise<void> | null = null;
-  /** Called after any change. The socket layer broadcasts personalised views. */
-  onChange: (room: Room) => void = () => undefined;
+  /** Rooms changed during the current mutation. */
+  private touched = new WeakSet<Room>();
+  /** Newest revision pushed to this instance's sockets, per room. */
+  private lastRev = new Map<string, number>();
+  private refreshing = new Map<string, { again: boolean; force: boolean }>();
+  private unlisten: (() => Promise<void>) | null = null;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  /** Pushes personalised views to this instance's sockets. Set by the socket layer. */
+  onChange: (room: Room) => Promise<void> | void = () => undefined;
+  /** Whether this instance has sockets watching a room. Set by the socket layer. */
+  hasWatchers: (code: string) => boolean = () => false;
   private now: () => number;
   private log: (msg: string, err?: unknown) => void;
 
@@ -86,9 +105,6 @@ export class RoomManager {
     };
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = newCode();
-      if (this.rooms.has(code)) continue;
-      const exists = await this.opts.db.select({ id: rooms.id }).from(rooms).where(eq(rooms.code, code)).limit(1);
-      if (exists.length) continue;
       const t = this.now();
       const room: Room = {
         v: 1,
@@ -104,39 +120,55 @@ export class RoomManager {
         tour: null,
         createdAt: t,
         updatedAt: t,
+        rev: 1,
       };
       this.addMember(room, host.id, host.name);
-      this.rooms.set(code, room);
-      await this.persist(room);
-      return room;
+      const inserted = await this.opts.db
+        .insert(rooms)
+        .values({ id: room.id, code, kind, status: room.status, hostId: room.hostId, snapshot: room as never, updatedAt: new Date(t) })
+        .onConflictDoNothing({ target: rooms.code })
+        .returning({ id: rooms.id });
+      if (inserted.length) return room;
     }
     throw new RoomError('noCode', 'Could not create a room. Please try again.', 503);
   }
 
-  async get(code: string): Promise<Room | null> {
-    const c = code.toUpperCase();
-    if (!/^[A-Z0-9]{4,8}$/.test(c)) return null;
-    const mem = this.rooms.get(c);
-    if (mem) return mem;
-    let p = this.loading.get(c);
-    if (!p) {
-      p = (async () => {
-        const rows = await this.opts.db.select().from(rooms).where(eq(rooms.code, c)).limit(1);
-        if (!rows.length || rows[0].status === 'closed') return null;
-        const room = rows[0].snapshot as Room;
-        if (room.v !== 1) return null;
-        this.rooms.set(c, room);
-        return room;
-      })().finally(() => this.loading.delete(c));
-      this.loading.set(c, p);
-    }
-    return p;
+  /** The room's latest committed state, for reading. Change it only through `mutate`. */
+  async get(code: string, db: DB = this.opts.db, lock = false): Promise<Room | null> {
+    const c = normaliseCode(code);
+    if (!c) return null;
+    const q = db.select({ status: rooms.status, snapshot: rooms.snapshot }).from(rooms).where(eq(rooms.code, c));
+    const rows = lock ? await q.for('update') : await q.limit(1);
+    if (!rows.length || rows[0].status === 'closed') return null;
+    const room = rows[0].snapshot as Room;
+    return room.v === 1 ? room : null;
   }
 
   async require(code: string): Promise<Room> {
     const r = await this.get(code);
-    if (!r) throw new RoomError('roomNotFound', 'No game found with that code.', 404);
+    if (!r) throw notFound();
     return r;
+  }
+
+  /**
+   * Changes a room under its row lock, so concurrent instances never overwrite each other. `fn` must use the `db` it
+   * is given (the transaction). Results are recorded in the same transaction. Returns what `fn` returns.
+   */
+  async mutate<T>(code: string, fn: (room: Room, db: DB) => T | Promise<T>): Promise<T> {
+    const done = await this.opts.db.transaction(async (t) => {
+      const tx = t as unknown as DB;
+      const room = await this.get(code, tx, true);
+      if (!room) throw notFound();
+      const out = await fn(room, tx);
+      if (!this.touched.has(room)) return { room, out, changed: false };
+      await this.recordResults(room, tx);
+      room.rev = (room.rev ?? 0) + 1;
+      await this.save(room, tx);
+      await tx.execute(sql`select pg_notify(${CHANNEL}, ${`${room.code}:${room.rev}`})`);
+      return { room, out, changed: true };
+    });
+    if (done.changed) await this.publish(done.room);
+    return done.out;
   }
 
   capacity(room: Room): number {
@@ -261,7 +293,7 @@ export class RoomManager {
     return null;
   }
 
-  async start(room: Room, actorId: string) {
+  async start(room: Room, actorId: string, db: DB = this.opts.db) {
     this.requireHost(room, actorId);
     const problem = this.startProblem(room);
     if (problem) throw new RoomError('notReady', problem);
@@ -274,7 +306,7 @@ export class RoomManager {
       const team = this.newTeam(room, A, B, { A: `Team ${this.nameOf(room, A[0])}`, B: `Team ${this.nameOf(room, B[0])}` }, null);
       room.team = team;
     } else {
-      await this.startTournament(room);
+      await this.startTournament(room, db);
     }
     room.status = 'playing';
     this.touch(room);
@@ -312,7 +344,7 @@ export class RoomManager {
     return team;
   }
 
-  private async startTournament(room: Room) {
+  private async startTournament(room: Room, db: DB) {
     const s = room.settings;
     let entries: { key: string; name: string; userIds: string[] }[];
     if (s.entrants === 'individual') entries = room.members.map((m) => ({ key: m.userId, name: m.name, userIds: [m.userId] }));
@@ -323,7 +355,7 @@ export class RoomManager {
     }
     if (entries.length > s.capacity) throw new RoomError('tooMany', `This bracket holds ${s.capacity}.`);
     let ratings = new Map<string, number>();
-    if (s.seeding === 'record') ratings = await this.ratings(entries);
+    if (s.seeding === 'record') ratings = await this.ratings(entries, db);
     const seeded: TourEntry[] = seedEntrants(entries, s.seeding, () => randomInt(0, 1_000_000) / 1_000_000, ratings);
     const bracket = generateBracket(seeded);
     room.tour = { id: randomUUID(), startedAt: this.now(), bracket, entries: seeded, teams: {}, champion: null, recorded: false };
@@ -331,9 +363,9 @@ export class RoomManager {
     this.checkChampion(room);
   }
 
-  private async ratings(entries: { key: string; userIds: string[] }[]): Promise<Map<string, number>> {
+  private async ratings(entries: { key: string; userIds: string[] }[], db: DB): Promise<Map<string, number>> {
     const ids = entries.flatMap((e) => e.userIds);
-    const rows = await this.opts.db
+    const rows = await db
       .select({
         userId: matchPlayers.userId,
         played: sql<number>`count(*)::int`,
@@ -551,14 +583,14 @@ export class RoomManager {
   }
 
   /** Host awards a team or tournament table when a player has left (they must be offline). */
-  award(room: Room, actorId: string, tableId: unknown, winnerSeat: unknown) {
+  award(room: Room, actorId: string, tableId: unknown, winnerSeat: unknown, online: Set<string>) {
     this.requireHost(room, actorId);
     if (room.kind === 'match') throw new RoomError('noAward', 'Not available for private matches.');
     const t = room.tables.find((x) => x.id === tableId);
     if (!t || t.state.phase === 'matchEnd') throw new RoomError('badTable', 'That table cannot be awarded.');
     if (winnerSeat !== 0 && winnerSeat !== 1) throw new RoomError('badWinner', 'Choose the winner.');
     const loser = (1 - winnerSeat) as Seat;
-    if (this.online(room.code, t.seats[loser])) throw new RoomError('stillHere', `${t.names[loser]} is still connected.`);
+    if (online.has(t.seats[loser])) throw new RoomError('stillHere', `${t.names[loser]} is still connected.`);
     const r = applyAction(t.state, { type: 'resign', seat: loser });
     t.state = r.state;
     t.events.push(...r.events);
@@ -569,18 +601,39 @@ export class RoomManager {
 
   // ---------------------------------------------------------------- presence
 
-  setPresence(code: string, userId: string, delta: number) {
-    let m = this.presence.get(code);
-    if (!m) this.presence.set(code, (m = new Map()));
-    const n = Math.max(0, (m.get(userId) ?? 0) + delta);
-    if (n) m.set(userId, n);
-    else m.delete(userId);
-    const room = this.rooms.get(code);
-    if (room) this.onChange(room);
+  // Presence is one row per connection and room, shared by all instances. Clients check in every 20 seconds.
+
+  /** Records that a connection is watching a room (or is still watching it). */
+  async watch(socketId: string, code: string, userId: string) {
+    const db = this.opts.db;
+    const before = await this.onlineUsers(code);
+    await db
+      .insert(roomPresence)
+      .values({ socketId, code, userId })
+      .onConflictDoUpdate({ target: [roomPresence.socketId, roomPresence.code], set: { userId, seenAt: sql`now()` } });
+    if (!before.has(userId)) await this.notifyPresence(code);
   }
 
-  online(code: string, userId: string) {
-    return (this.presence.get(code)?.get(userId) ?? 0) > 0;
+  async unwatch(socketId: string, code: string) {
+    await this.opts.db.delete(roomPresence).where(and(eq(roomPresence.socketId, socketId), eq(roomPresence.code, code)));
+    await this.notifyPresence(code);
+  }
+
+  async disconnect(socketId: string) {
+    const gone = await this.opts.db.delete(roomPresence).where(eq(roomPresence.socketId, socketId)).returning({ code: roomPresence.code });
+    for (const code of new Set(gone.map((g) => g.code))) await this.notifyPresence(code);
+  }
+
+  async onlineUsers(code: string, db: DB = this.opts.db): Promise<Set<string>> {
+    const rows = await db
+      .selectDistinct({ userId: roomPresence.userId })
+      .from(roomPresence)
+      .where(and(eq(roomPresence.code, code), gt(roomPresence.seenAt, PRESENCE_TTL)));
+    return new Set(rows.map((r) => r.userId));
+  }
+
+  private async notifyPresence(code: string) {
+    await this.opts.db.execute(sql`select pg_notify(${CHANNEL}, ${`${code}:p`})`);
   }
 
   private nameOf(room: Room, userId: string) {
@@ -589,13 +642,13 @@ export class RoomManager {
 
   // ---------------------------------------------------------------- views
 
-  view(room: Room, userId: string): RoomView {
+  view(room: Room, userId: string, online: Set<string>): RoomView {
     const members: MemberView[] = room.members.map((m) => ({
       userId: m.userId,
       name: m.name,
       team: m.team,
       entry: m.entry,
-      online: this.online(room.code, m.userId),
+      online: online.has(m.userId),
       isHost: m.userId === room.hostId,
     }));
     const t = this.myTable(room, userId);
@@ -611,7 +664,7 @@ export class RoomManager {
         seat,
         names: [t.names[seat], t.names[opp]],
         opponentId: t.seats[opp],
-        opponentOnline: this.online(room.code, t.seats[opp]),
+        opponentOnline: online.has(t.seats[opp]),
         view: viewFor(s, seat),
         events: { seq: t.lastBatch.seq, list: t.lastBatch.events.map((e) => redactEvent(e, seat)).filter((e): e is GameEvent => !!e) },
         canDeal: deal.allowed,
@@ -638,6 +691,7 @@ export class RoomManager {
     const problem = room.status === 'lobby' ? this.startProblem(room) : null;
     return {
       code: room.code,
+      rev: room.rev ?? 0,
       kind: room.kind,
       status: room.status,
       me: userId,
@@ -671,51 +725,96 @@ export class RoomManager {
 
   // ---------------------------------------------------------------- persistence and records
 
+  /** Marks a room as changed inside `mutate`. */
   touch(room: Room) {
     room.updatedAt = this.now();
-    this.dirty.add(room.code);
-    if (!this.flushTimer) this.flushTimer = setTimeout(() => void this.flush(), 250);
-    this.onChange(room);
+    this.touched.add(room);
   }
 
-  async flush(): Promise<void> {
-    if (this.flushTimer) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = null;
+  private async save(room: Room, db: DB) {
+    await db
+      .update(rooms)
+      .set({ status: room.status, hostId: room.hostId, snapshot: room as never, updatedAt: new Date(room.updatedAt) })
+      .where(eq(rooms.code, room.code));
+  }
+
+  /** Pushes a room to this instance's sockets, unless they already have this revision or a newer one. */
+  private async publish(room: Room, force = false) {
+    const rev = room.rev ?? 0;
+    const last = this.lastRev.get(room.code) ?? -1;
+    if (rev < last || (rev === last && !force)) return;
+    this.lastRev.set(room.code, rev);
+    try {
+      await this.onChange(room);
+    } catch (e) {
+      this.log(`Failed to push room ${room.code}`, e);
     }
-    if (this.flushing) await this.flushing;
-    this.flushing = (async () => {
-      const codes = [...this.dirty];
-      this.dirty.clear();
-      for (const code of codes) {
-        const room = this.rooms.get(code);
-        if (!room) continue;
-        try {
-          await this.persist(room);
-          await this.recordResults(room);
-        } catch (e) {
-          this.dirty.add(code);
-          this.log(`Failed to persist room ${code}`, e);
-        }
+  }
+
+  /** Reloads a room and pushes it. Notifications that arrive meanwhile trigger one more reload. */
+  private refresh(code: string, force: boolean) {
+    const running = this.refreshing.get(code);
+    if (running) {
+      running.again = true;
+      running.force ||= force;
+      return;
+    }
+    const state = { again: false, force };
+    this.refreshing.set(code, state);
+    void (async () => {
+      try {
+        do {
+          const f = state.force;
+          state.again = false;
+          state.force = false;
+          const room = await this.get(code);
+          if (room) await this.publish(room, f);
+        } while (state.again);
+      } catch (e) {
+        this.log(`Failed to reload room ${code}`, e);
+      } finally {
+        this.refreshing.delete(code);
       }
     })();
-    await this.flushing;
-    this.flushing = null;
-    if (this.dirty.size && !this.flushTimer) this.flushTimer = setTimeout(() => void this.flush(), 5000);
   }
 
-  private async persist(room: Room) {
-    const snapshot = structuredClone(room) as unknown as Record<string, unknown>;
-    await this.opts.db
-      .insert(rooms)
-      .values({ id: room.id, code: room.code, kind: room.kind, status: room.status, hostId: room.hostId, snapshot, updatedAt: new Date(room.updatedAt) })
-      .onConflictDoUpdate({ target: rooms.code, set: { status: room.status, hostId: room.hostId, snapshot, updatedAt: new Date(room.updatedAt) } });
+  private onNotify(payload: string) {
+    const [code, tag] = payload.split(':');
+    if (!code || !this.hasWatchers(code)) return;
+    if (tag === 'p') return this.refresh(code, true);
+    const rev = Number(tag);
+    if (Number.isFinite(rev) && rev <= (this.lastRev.get(code) ?? -1)) return;
+    this.refresh(code, false);
   }
 
-  private async recordResults(room: Room) {
-    const db = this.opts.db;
+  /** Subscribes to other instances' changes and starts housekeeping. */
+  async init() {
+    if (this.opts.listen && !this.unlisten) this.unlisten = await this.opts.listen(CHANNEL, (p) => this.onNotify(p));
+    this.cleanupTimer ??= setInterval(() => void this.cleanup(), 5 * 60_000);
+    this.cleanupTimer.unref?.();
+  }
+
+  /** Forgets rooms nobody here watches and removes presence rows left by instances that stopped abruptly. */
+  private async cleanup() {
+    for (const code of this.lastRev.keys()) if (!this.hasWatchers(code)) this.lastRev.delete(code);
+    try {
+      await this.opts.db.delete(roomPresence).where(lt(roomPresence.seenAt, sql`now() - interval '10 minutes'`));
+    } catch (e) {
+      this.log('Presence cleanup failed', e);
+    }
+  }
+
+  /** Stores finished tables, team matches and tournaments once. Each record is its own savepoint, so a failure is retried on the next change. */
+  private async recordResults(room: Room, db: DB) {
+    try {
+      await this.recordAll(room, db);
+    } catch (e) {
+      this.log(`Failed to record results for room ${room.code}`, e);
+    }
+  }
+
+  private async recordAll(room: Room, db: DB) {
     const mode: MatchMode = room.kind === 'match' ? 'friend' : room.kind === 'team' ? 'team' : 'tournament';
-    let changed = false;
     for (const t of room.tables) {
       if (t.recorded || t.state.phase !== 'matchEnd') continue;
       const bm = t.bracketMatch && room.tour ? findMatch(room.tour.bracket, t.bracketMatch) : null;
@@ -737,7 +836,6 @@ export class RoomManager {
         events: t.events,
       });
       t.recorded = true;
-      changed = true;
     }
     const teams = [room.team, ...Object.values(room.tour?.teams ?? {})].filter((x): x is TeamState => !!x);
     for (const team of teams) {
@@ -760,7 +858,6 @@ export class RoomManager {
         ),
       });
       team.recorded = true;
-      changed = true;
     }
     const tour = room.tour;
     if (tour && tour.champion && !tour.recorded) {
@@ -782,21 +879,13 @@ export class RoomManager {
         ),
       });
       tour.recorded = true;
-      changed = true;
-    }
-    if (changed) await this.persist(room);
-  }
-
-  /** Drops idle rooms from memory (they stay in the database and reload on demand). */
-  sweep(maxIdleMs = 6 * 3600_000) {
-    const t = this.now();
-    for (const [code, room] of this.rooms) {
-      const anyone = [...(this.presence.get(code)?.values() ?? [])].some((n) => n > 0);
-      if (!anyone && !this.dirty.has(code) && t - room.updatedAt > maxIdleMs) this.rooms.delete(code);
     }
   }
 
   async close() {
-    await this.flush();
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    this.cleanupTimer = null;
+    await this.unlisten?.();
+    this.unlisten = null;
   }
 }

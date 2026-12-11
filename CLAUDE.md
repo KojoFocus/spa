@@ -27,7 +27,8 @@ Local development needs no external services. Without `DATABASE_URL`, the server
 - `src/engine/`: **the only implementation of the rules.** It is a pure TypeScript reducer, `applyAction(state, action) → { state, events }`, with a seeded PRNG kept in state. No DOM, no Node APIs, no `Math.random`. Every rule must match `docs/RULES.md`.
   - `viewFor(state, seat)` is the single redaction point. Anything sent to a client or a bot goes through it, and `redactEvent` for events.
 - `src/ai/`: bots. They receive only a `PlayerView`, **never** a `MatchState`. Master runs determinised Monte Carlo with exact round search. Expensive searches run in a Web Worker on the client.
-- `src/server/`: Express (REST: auth, records, rooms, health) + Socket.IO (live play). The server is authoritative. Room and match state is held in memory and snapshotted to the database after each action.
+- `src/server/`: Express (REST: auth, records, rooms, health) + Socket.IO (live play, path `/api/socket.io`, WebSocket only). The server is authoritative. Rooms live in the database, so several instances can serve one match (Vercel): change a room only through `RoomManager.mutate`, which locks its row, bumps `rev`, records results and sends `NOTIFY spa_rooms`. Inside `mutate`, use the `db` it passes (the transaction); the outer handle deadlocks on PGlite. Presence is the `room_presence` table.
+  - `vercel.ts` + `scripts/vercel-build.mjs` (`npm run vercel-build`): Vercel Build Output. See `docs/DEPLOYMENT.md`.
   - `db/`: Drizzle schema and migrations (`drizzle/`). PGlite locally, `pg` in production. Result writes are idempotent (unique `source_key`) and transactional.
 - `src/client/`: React 19 + Tailwind 4 + Motion. Solo runs the engine in the browser and submits `{seed, actions}` at the end; the server replays the log to verify it.
 - `src/shared/`: protocol types used by both client and server.

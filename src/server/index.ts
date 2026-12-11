@@ -17,7 +17,7 @@ let stopping = false;
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
-  log(`${signal} received, saving rooms and shutting down…`);
+  log(`${signal} received, shutting down…`);
   const force = setTimeout(() => process.exit(1), 10_000);
   force.unref();
   try {

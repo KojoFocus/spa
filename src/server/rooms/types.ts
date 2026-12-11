@@ -87,6 +87,8 @@ export interface Room {
   tour: TourState | null;
   createdAt: number;
   updatedAt: number;
+  /** Incremented by every committed change. Clients ignore views older than the one they have. */
+  rev?: number;
 }
 
 // ------------------------------------------------------------------ views sent to clients
@@ -134,6 +136,7 @@ export interface MyTableView {
 
 export interface RoomView {
   code: string;
+  rev: number;
   kind: RoomKind;
   status: RoomStatus;
   me: string;

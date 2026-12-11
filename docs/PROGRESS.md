@@ -8,7 +8,7 @@ Status key:
 - 🟡 **Untested**: implemented, not yet verified.
 - ⬜ **Not done**.
 
-Test totals: **90 Vitest tests** (engine, AI, brackets and teams, server integration) and **10 Playwright tests** (mobile and desktop viewports), all passing. `npm run lint` (ESLint and tsc) is clean, and the production build has been smoke-tested.
+Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integration) and **10 Playwright tests** (mobile and desktop viewports), all passing. `npm run lint` (ESLint and tsc) is clean, and the production build has been smoke-tested.
 
 ## Phases
 
@@ -23,7 +23,7 @@ Test totals: **90 Vitest tests** (engine, AI, brackets and teams, server integra
 | 7. Team matches | ✅ server and sockets, 🟡 browser UI |
 | 8. Tournaments | ✅ server and sockets, 🟡 browser UI |
 | 9. Security, mobile, E2E | ✅ core, see the open items |
-| 10. Deployment preparation | ✅ build and start, health check, docs; 🟡 Dockerfile and external PostgreSQL |
+| 10. Deployment preparation | ✅ build and start, health check, docs, Vercel build output, several instances; 🟡 Dockerfile; Vercel with Neon pending the database |
 
 ## Feature detail
 
@@ -76,6 +76,7 @@ Test totals: **90 Vitest tests** (engine, AI, brackets and teams, server integra
 | Reconnection, presence, resume after server restart | ✅ | integration and e2e reload |
 | Winner deals after the loser's review (Ready), grace period, dealing for an idle winner | ✅ | integration (review and deal), e2e full match |
 | Rematch | ✅ | integration |
+| Several server instances on one database: row-locked changes, NOTIFY pushes, shared presence, `rev` ordering | ✅ | integration (two instances, one match, duplicate action sent to both) |
 
 ### Accounts and records
 | Feature | Status | Evidence |
@@ -102,12 +103,13 @@ Test totals: **90 Vitest tests** (engine, AI, brackets and teams, server integra
 | PostgreSQL through `DATABASE_URL` (node-postgres driver) | 🟡 same schema and migrations; only PGlite was exercised here |
 | Dockerfile | 🟡 not built here (no Docker available) |
 | Legacy `records.json` import | 🟡 |
+| Vercel: Build Output (CDN client, one function for `/api`, WebSocket), build-time migrations, 503 without a database | ✅ bundle smoke-tested locally; 🟡 live check after Neon is connected |
 
 ## Known limitations and next steps
 
 1. Three- and four-player tables: rules unresolved (see `docs/RULES.md` §12).
 2. Online "pause" is leave-and-return (your seat is kept) plus resign. There is no mutual pause.
-3. Horizontal scaling needs a Socket.IO adapter and sticky sessions (see `docs/DEPLOYMENT.md`).
+3. Rate limits are per instance. On Vercel, add a firewall rule for a global limit (see `docs/DEPLOYMENT.md`).
 4. Add Playwright coverage for exchange, team and tournament flows in the browser, and for the account UI.
 5. Commission the original artwork (card backs and branding) to replace the temporary CSS patterns.
 

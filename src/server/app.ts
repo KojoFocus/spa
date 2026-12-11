@@ -56,14 +56,21 @@ function securityHeaders(prod: boolean) {
   };
 }
 
-export async function startServer(opts: StartOptions = {}) {
+/** Builds the server without listening: the HTTP server, Socket.IO and the room manager. */
+export async function createApp(opts: Omit<StartOptions, 'port' | 'host'> = {}) {
   const database = opts.database ?? (await openDatabase());
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', 1);
   const server = http.createServer(app);
-  const manager = new RoomManager({ db: database.db, dealGraceMs: opts.dealGraceMs ?? config.dealGraceSeconds * 1000, log });
+  const manager = new RoomManager({
+    db: database.db,
+    listen: database.listen,
+    dealGraceMs: opts.dealGraceMs ?? config.dealGraceSeconds * 1000,
+    log,
+  });
   const io = attachSockets(server, database.db, manager, log);
+  await manager.init();
 
   app.use(securityHeaders(config.isProd));
   app.use('/api', express.json({ limit: '1mb' }));
@@ -91,30 +98,32 @@ export async function startServer(opts: StartOptions = {}) {
     );
     app.use(express.static(dir, { index: false, maxAge: '1h' }));
     const html = fs.readFileSync(path.join(dir, 'index.html'));
-    app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
+    app.get(/^\/(?!api\/).*/, (_req, res) => {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.end(html);
     });
   }
 
-  const sweep = setInterval(() => manager.sweep(), 10 * 60_000);
-  sweep.unref();
-
-  await new Promise<void>((resolve) => server.listen(opts.port ?? config.port, opts.host ?? config.host, resolve));
-  const port = (server.address() as AddressInfo).port;
-  const url = `http://localhost:${port}`;
-
   let closing: Promise<void> | null = null;
   const close = () =>
     (closing ??= (async () => {
-      clearInterval(sweep);
       await manager.close();
-      io.close();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await io.close();
+      // Socket.IO starts closing the HTTP server; wait until it has (a server that never listened closes at once).
+      await new Promise<void>((resolve) => (server.listening ? server.close(() => resolve()) : resolve()));
       await vite?.close();
       if (!opts.database) await database.close();
     })());
 
-  return { url, port, app, server, io, manager, database, close };
+  return { app, server, io, manager, database, close };
+}
+
+export async function startServer(opts: StartOptions = {}) {
+  const built = await createApp(opts);
+  const { server } = built;
+  await new Promise<void>((resolve) => server.listen(opts.port ?? config.port, opts.host ?? config.host, resolve));
+  const port = (server.address() as AddressInfo).port;
+  const url = `http://localhost:${port}`;
+  return { ...built, url, port };
 }

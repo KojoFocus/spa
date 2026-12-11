@@ -198,9 +198,8 @@ export function apiRouter(database: Database, manager: RoomManager): Router {
       const u = requireUser(req);
       const name = cleanName(req.body?.name, u.displayName);
       if (name !== u.displayName) await db.update(users).set({ displayName: name }).where(eq(users.id, u.id));
-      const room = await manager.require(String(req.params.code));
-      manager.join(room, { id: u.id, name });
-      res.json({ code: room.code });
+      const code = await manager.mutate(String(req.params.code), (room) => manager.join(room, { id: u.id, name }).code);
+      res.json({ code });
     }),
   );
 

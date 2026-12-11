@@ -14,26 +14,35 @@ interface SocketData {
   rooms: Set<string>;
 }
 
+export const SOCKET_PATH = '/api/socket.io';
+
+/** First value of a possibly comma-separated forwarded header. */
+const firstHeader = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)?.split(',')[0]?.trim();
+
 /**
  * Real-time layer. Clients authenticate with the session cookie during the handshake and receive only
  * personalised RoomViews (redacted by the engine). Every action is validated by the RoomManager.
+ *
+ * Several server instances may run at once (serverless hosting). A client can reach any of them: room state lives in
+ * the database and instances tell each other about changes, so each instance only talks to its own sockets.
  */
 export function attachSockets(http: HttpServer, db: DB, manager: RoomManager, log: (m: string, e?: unknown) => void) {
   const io = new Server(http, {
-    path: '/socket.io',
+    path: SOCKET_PATH,
     serveClient: false,
+    // Serverless platforms cannot keep long-polling sessions on one instance.
+    transports: ['websocket'],
     maxHttpBufferSize: 32_000,
     pingInterval: 20_000,
     pingTimeout: 20_000,
-    connectionStateRecovery: { maxDisconnectionDuration: 2 * 60_000, skipMiddlewares: false },
     cors: config.allowedOrigins.length ? { origin: config.allowedOrigins, credentials: true } : undefined,
     allowRequest: (req, cb) => {
       // Same-origin by default: reject cross-site WebSocket hijacking.
       const origin = req.headers.origin;
       if (!origin || !config.isProd) return cb(null, true);
-      const host = req.headers.host;
-      const allowed = config.allowedOrigins.includes(origin) || (host && (origin === `https://${host}` || origin === `http://${host}`));
-      cb(null, !!allowed);
+      const hosts = [req.headers.host, config.trustProxy ? firstHeader(req.headers['x-forwarded-host']) : undefined].filter(Boolean);
+      const allowed = config.allowedOrigins.includes(origin) || hosts.some((h) => origin === `https://${h}` || origin === `http://${h}`);
+      cb(null, allowed);
     },
   });
 
@@ -50,22 +59,24 @@ export function attachSockets(http: HttpServer, db: DB, manager: RoomManager, lo
     }
   });
 
-  const broadcast = async (room: Room) => {
-    const sockets = await io.in(`room:${room.code}`).fetchSockets();
+  const channel = (code: string) => `room:${code}`;
+
+  manager.hasWatchers = (code) => (io.sockets.adapter.rooms.get(channel(code))?.size ?? 0) > 0;
+  manager.onChange = async (room: Room) => {
+    const sockets = await io.in(channel(room.code)).fetchSockets();
+    if (!sockets.length) return;
+    const online = await manager.onlineUsers(room.code);
     for (const s of sockets) {
       const userId = (s.data as SocketData).userId;
-      if (manager.isMember(room, userId)) s.emit('room:state', manager.view(room, userId));
+      if (manager.isMember(room, userId)) s.emit('room:state', manager.view(room, userId, online));
     }
-  };
-  manager.onChange = (room) => {
-    void broadcast(room).catch((e) => log('broadcast failed', e));
   };
 
   io.on('connection', (socket: Socket) => {
     const data = socket.data as SocketData;
     const budget = socketBudget();
 
-    const handle = (event: string, fn: (payload: Record<string, unknown>, room: Room) => Promise<unknown> | unknown) => {
+    const on = (event: string, fn: (payload: Record<string, unknown>) => Promise<unknown>) => {
       socket.on(event, async (payload: unknown, ack?: Ack) => {
         const reply: Ack = typeof ack === 'function' ? ack : () => undefined;
         if (!budget()) {
@@ -74,10 +85,7 @@ export function attachSockets(http: HttpServer, db: DB, manager: RoomManager, lo
         }
         try {
           const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-          const room = await manager.require(String(p.code ?? ''));
-          if (!manager.isMember(room, data.userId)) throw new RoomError('notMember', 'Join this game first.', 403);
-          const out = await fn(p, room);
-          reply({ ok: true, data: out });
+          reply({ ok: true, data: await fn(p) });
         } catch (e) {
           if (e instanceof RoomError) reply({ ok: false, error: e.message, code: e.code });
           else {
@@ -87,34 +95,49 @@ export function attachSockets(http: HttpServer, db: DB, manager: RoomManager, lo
         }
       });
     };
+    const member = (room: Room) => {
+      if (!manager.isMember(room, data.userId)) throw new RoomError('notMember', 'Join this game first.', 403);
+    };
+    /** A change to a room, applied under its lock by whichever instance received it. */
+    const change = (event: string, fn: (p: Record<string, unknown>, room: Room, db: DB) => unknown) =>
+      on(event, async (p) => {
+        await manager.mutate(String(p.code ?? ''), async (room, tx) => {
+          member(room);
+          await fn(p, room, tx);
+        });
+      });
 
-    handle('room:watch', (_p, room) => {
+    // Subscribes, and doubles as the client's periodic check-in: it refreshes presence and returns the current view.
+    on('room:watch', async (p) => {
+      const room = await manager.require(String(p.code ?? ''));
+      member(room);
       if (!data.rooms.has(room.code)) {
         data.rooms.add(room.code);
-        void socket.join(`room:${room.code}`);
-        manager.setPresence(room.code, data.userId, +1);
+        await socket.join(channel(room.code));
       }
-      return manager.view(room, data.userId);
+      await manager.watch(socket.id, room.code, data.userId);
+      return manager.view(room, data.userId, await manager.onlineUsers(room.code));
     });
-    handle('room:unwatch', (_p, room) => {
-      if (data.rooms.delete(room.code)) {
-        void socket.leave(`room:${room.code}`);
-        manager.setPresence(room.code, data.userId, -1);
+    on('room:unwatch', async (p) => {
+      const code = String(p.code ?? '').toUpperCase();
+      if (data.rooms.delete(code)) {
+        await socket.leave(channel(code));
+        await manager.unwatch(socket.id, code);
       }
     });
-    handle('room:start', (_p, room) => manager.start(room, data.userId));
-    handle('room:leave', (_p, room) => manager.leave(room, data.userId));
-    handle('room:kick', (p, room) => manager.kick(room, data.userId, String(p.userId)));
-    handle('room:team', (p, room) => manager.setTeam(room, data.userId, String(p.userId ?? data.userId), p.team as 'A' | 'B'));
-    handle('room:entry', (p, room) => manager.setEntry(room, data.userId, p.entry));
-    handle('game:act', (p, room) => manager.act(room, data.userId, { tableId: p.tableId, actionId: p.actionId, action: p.action }));
-    handle('game:rematch', (p, room) => manager.rematch(room, data.userId, p.tableId));
-    handle('tour:walkover', (p, room) => manager.walkover(room, data.userId, p.matchId, p.winner));
-    handle('table:award', (p, room) => manager.award(room, data.userId, p.tableId, p.winnerSeat));
+    change('room:start', (_p, room, tx) => manager.start(room, data.userId, tx));
+    change('room:leave', (_p, room) => manager.leave(room, data.userId));
+    change('room:kick', (p, room) => manager.kick(room, data.userId, String(p.userId)));
+    change('room:team', (p, room) => manager.setTeam(room, data.userId, String(p.userId ?? data.userId), p.team as 'A' | 'B'));
+    change('room:entry', (p, room) => manager.setEntry(room, data.userId, p.entry));
+    change('game:act', (p, room) => manager.act(room, data.userId, { tableId: p.tableId, actionId: p.actionId, action: p.action }));
+    change('game:rematch', (p, room) => manager.rematch(room, data.userId, p.tableId));
+    change('tour:walkover', (p, room) => manager.walkover(room, data.userId, p.matchId, p.winner));
+    change('table:award', async (p, room, tx) => manager.award(room, data.userId, p.tableId, p.winnerSeat, await manager.onlineUsers(room.code, tx)));
 
     socket.on('disconnect', () => {
-      for (const code of data.rooms) manager.setPresence(code, data.userId, -1);
       data.rooms.clear();
+      void manager.disconnect(socket.id).catch((e) => log('presence update failed', e));
     });
   });
 

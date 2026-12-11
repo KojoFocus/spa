@@ -47,7 +47,7 @@ export class Player {
   }
 
   async connect() {
-    this.socket = io(this.base, { path: '/socket.io', transports: ['websocket'], extraHeaders: { cookie: this.cookie }, reconnection: false, forceNew: true });
+    this.socket = io(this.base, { path: '/api/socket.io', transports: ['websocket'], extraHeaders: { cookie: this.cookie }, reconnection: false, forceNew: true });
     this.socket.on('room:state', (v: RoomView) => this.payloads.push(JSON.stringify(v)));
     await new Promise<void>((resolve, reject) => {
       this.socket!.once('connect', () => resolve());

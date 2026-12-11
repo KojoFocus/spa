@@ -140,8 +140,6 @@ describe('private two-player match', () => {
     expect(end.status).toBe('finished');
     // Raw payloads never carried secrets.
     for (const json of [...a.payloads, ...b.payloads]) expect(json).not.toMatch(/"(stock|seed|rng|offenses)"/);
-    await srv.manager.flush();
-    await srv.manager.flush();
     const ra = await a.api<{ matches: { won: boolean; mode: string; oppName: string }[]; summary: { played: number } }>('/records');
     const rb = await b.api<{ matches: { won: boolean }[]; summary: { played: number } }>('/records');
     expect(ra.data.summary.played).toBe(1);
@@ -244,6 +242,87 @@ describe('private two-player match', () => {
   }, 60_000);
 });
 
+/** Resolves with the next pushed view that satisfies `test` (pushes only, not acknowledgements). */
+function pushed(p: Player, test: (v: RoomView) => boolean, ms = 5000): Promise<RoomView> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      p.socket!.off('room:state', on);
+      reject(new Error(`${p.name} received no matching update`));
+    }, ms);
+    const on = (v: RoomView) => {
+      if (!test(v)) return;
+      clearTimeout(timer);
+      p.socket!.off('room:state', on);
+      resolve(v);
+    };
+    p.socket!.on('room:state', on);
+  });
+}
+
+describe('several server instances', () => {
+  it('runs one match across two instances that share the database', async () => {
+    const other = await testServer({ database: srv.database });
+    try {
+      const a = new Player(srv.base, 'Esi');
+      const b = new Player(other.base, 'Kofi');
+      await a.guest();
+      await b.guest();
+      const code = (await a.api<{ code: string }>('/rooms', { kind: 'match', target: 3 })).data.code;
+      // Joining through the other instance.
+      expect((await b.api(`/rooms/${code}/join`, { name: 'Kofi' })).status).toBe(200);
+      await a.connect();
+      await b.connect();
+      await b.view(code);
+      // Presence is shared: A (instance 1) sees B (instance 2) online.
+      const va = await a.view(code);
+      expect(va.members.find((m) => m.userId === b.id)!.online).toBe(true);
+      // A change made on instance 1 is pushed to a player on instance 2.
+      const started = pushed(b, (v) => v.status === 'playing');
+      await a.emit('room:start', { code });
+      const vb = await started;
+      expect(vb.rev).toBeGreaterThan(va.rev);
+      // The same action delivered to both instances at once is applied once.
+      const a2 = new Player(other.base, 'Esi');
+      a2.cookie = a.cookie;
+      a2.id = a.id;
+      await a2.connect();
+      const t = (await a.view(code)).myTable!;
+      const action = t.view.phase === 'exchange' ? (t.view.exchange.reason ? { type: 'keep' } : null) : t.view.turn === t.seat ? { type: 'play', card: t.view.hand[0] } : null;
+      if (action) {
+        const actionId = crypto.randomUUID();
+        const msg = { code, tableId: t.id, actionId, action };
+        await Promise.all([a.emit('game:act', msg), a2.emit('game:act', msg)]);
+        const after = (await a.view(code)).myTable!;
+        expect(after.view.seq).toBeGreaterThan(t.view.seq);
+        expect(after.view.hand.length).toBe(action.type === 'play' ? t.view.hand.length - 1 : t.view.hand.length);
+      }
+      a2.disconnect();
+      await playOut(code, [a, b], { check: hiddenCardCheck });
+      expect((await b.view(code)).status).toBe('finished');
+      const ra = await a.api<{ summary: { played: number } }>('/records');
+      const rb = await b.api<{ summary: { played: number } }>('/records');
+      expect(ra.data.summary.played).toBe(1);
+      expect(rb.data.summary.played).toBe(1);
+      // Leaving is pushed across instances too.
+      const gone = pushed(a, (v) => v.members.find((m) => m.userId === b.id)!.online === false);
+      b.disconnect();
+      await gone;
+      a.disconnect();
+    } finally {
+      await other.close();
+    }
+  }, 120_000);
+
+  it('rejects unknown and malformed room codes', async () => {
+    const p = new Player(srv.base, 'Abena');
+    await p.guest();
+    await p.connect();
+    await expect(p.emit('game:act', { code: 'ZZZZZZ', tableId: 'x', actionId: 'y', action: { type: 'keep' } })).rejects.toThrow(/no game found/i);
+    await expect(p.emit('room:watch', { code: '../etc' })).rejects.toThrow(/no game found/i);
+    p.disconnect();
+  });
+});
+
 describe('solo results', () => {
   function soloLog(seed: number, target: number) {
     let s = createMatch({ target, seed }).state;
@@ -317,15 +396,12 @@ describe('team matches', () => {
     const st = v.team!.standings;
     expect(st.decided).toBe(true);
     expect(st.A.tables + st.B.tables).toBe(2);
-    await srv.manager.flush();
-    await srv.manager.flush();
     const opts = await ps[0].api<{ teams: { winner: string; tables: { A: number; B: number } }[] }>('/records/options');
     expect(opts.data.teams).toHaveLength(1);
     expect(opts.data.teams[0].tables.A + opts.data.teams[0].tables.B).toBe(2);
     const rec = await ps[0].api<{ summary: { played: number }; matches: { mode: string }[] }>('/records?mode=team');
     expect(rec.data.summary.played).toBe(1);
     // Flushing again does not double count.
-    await srv.manager.flush();
     expect((await ps[0].api<{ teams: unknown[] }>('/records/options')).data.teams).toHaveLength(1);
     for (const p of ps) p.disconnect();
   }, 180_000);
@@ -351,8 +427,6 @@ describe('tournaments', () => {
     v = await ps[0].view(code);
     expect(v.status).toBe('finished');
     expect(v.tour!.champion).toBeTruthy();
-    await srv.manager.flush();
-    await srv.manager.flush();
     const champ = ps.find((p) => p.id === v.tour!.champion)!;
     const tours = await champ.api<{ tournaments: { finish: string; champion: string }[] }>('/records/options');
     expect(tours.data.tournaments[0].finish).toBe('champion');
@@ -377,8 +451,6 @@ describe('tournaments', () => {
     v = await ps[0].view(code);
     expect(v.status).toBe('finished');
     expect(entries.has(v.tour!.champion)).toBe(true);
-    await srv.manager.flush();
-    await srv.manager.flush();
     const rec = await ps[0].api<{ tournaments: { finish: string }[]; teams: unknown[] }>('/records/options');
     expect(rec.data.tournaments).toHaveLength(1);
     expect(['champion', 'final']).toContain(rec.data.tournaments[0].finish);

@@ -45,15 +45,16 @@ export function Room({ code }: { code: string }) {
     void loadInfo();
   }, [session.loading, session.me?.id, loadInfo]);
 
+  // Views can arrive out of order from different server instances: keep the newest.
+  const applyView = useCallback((v: RoomView) => setView((prev) => (prev && prev.code === v.code && prev.rev > v.rev ? prev : v)), []);
+  const resync = useCallback(() => emit<RoomView>('room:watch', { code }).then(applyView), [code, applyView]);
+
   const member = info?.member;
   useEffect(() => {
     if (!member) return;
     const s = getSocket();
-    const watch = () =>
-      emit<RoomView>('room:watch', { code })
-        .then((v) => setView(v))
-        .catch((e) => setError(e.message));
-    const onState = (v: RoomView) => v.code === code && setView(v);
+    const watch = () => resync().catch((e) => setError(e.message));
+    const onState = (v: RoomView) => v.code === code && applyView(v);
     const onConnect = () => {
       setConnected(true);
       void watch();
@@ -63,13 +64,27 @@ export function Room({ code }: { code: string }) {
     s.on('connect', onConnect);
     s.on('disconnect', onDisconnect);
     if (s.connected) void watch();
+    // Check in regularly: it keeps this player shown as online and catches any update that was missed.
+    const beat = setInterval(() => {
+      if (s.connected) void resync().catch(() => undefined);
+    }, 20_000);
     return () => {
+      clearInterval(beat);
       s.off('room:state', onState);
       s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
       if (s.connected) void emit('room:unwatch', { code }).catch(() => undefined);
     };
-  }, [member, code]);
+  }, [member, code, applyView, resync]);
+
+  // Dealing permission can change when a grace period ends; re-check then.
+  const table = view?.myTable;
+  const retryMs = table && !table.canDeal && table.view.phase === 'roundEnd' ? table.dealRetryMs : null;
+  useEffect(() => {
+    if (retryMs === null) return;
+    const id = setTimeout(() => void resync().catch(() => undefined), Math.max(0, retryMs) + 300);
+    return () => clearTimeout(id);
+  }, [retryMs, table?.view.seq, resync]);
 
   // Remember the room so Home can offer to return to it.
   useEffect(() => {
@@ -267,19 +282,6 @@ function OnlineTable({ view, send, onMenu, top }: { view: RoomView; send: Send; 
     },
     [send, t.id],
   );
-  // Dealing permission can change when a grace period ends; re-check then.
-  const [, force] = useState(0);
-  useEffect(() => {
-    if (t.canDeal || t.view.phase !== 'roundEnd' || t.dealRetryMs === null) return;
-    const id = setTimeout(
-      () => {
-        void emit('room:watch', { code: view.code }).catch(() => undefined);
-        force((n) => n + 1);
-      },
-      Math.max(0, t.dealRetryMs) + 300,
-    );
-    return () => clearTimeout(id);
-  }, [t.canDeal, t.dealRetryMs, t.view.phase, t.view.seq, view.code]);
   const onReady = t.canReady ? () => void send('game:act', { tableId: t.id, actionId: crypto.randomUUID(), action: { type: 'ready' } }).catch(() => undefined) : undefined;
 
   const rematchLabel = t.rematch.me ? `Waiting for ${t.names[1]}…` : t.rematch.opponent ? `${t.names[1]} wants a rematch · Accept` : 'Rematch';
