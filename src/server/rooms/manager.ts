@@ -1,6 +1,18 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { randomInt, randomUUID } from 'node:crypto';
-import { applyAction, createMatch, normaliseTarget, parseAction, redactEvent, RuleError, viewFor, type GameEvent, type Seat } from '../../engine';
+import {
+  applyAction,
+  createMatch,
+  nextDealer,
+  normaliseTarget,
+  other,
+  parseAction,
+  redactEvent,
+  RuleError,
+  viewFor,
+  type GameEvent,
+  type Seat,
+} from '../../engine';
 import type { DB } from '../db/client';
 import { matchPlayers, rooms } from '../db/schema';
 import { recordMatch, recordTeamMatch, recordTournament, type MatchMode } from '../records';
@@ -352,18 +364,25 @@ export class RoomManager {
     const actionId = typeof input.actionId === 'string' && input.actionId.length <= 64 ? input.actionId : null;
     if (!actionId) throw new RoomError('badAction', 'Invalid action.');
     if (table.actionIds.includes(actionId)) return; // duplicate delivery: already applied
+    const s = table.state;
+    if ((input.action as { type?: unknown } | null)?.type === 'ready') {
+      if (!this.dealPermission(table, seat).canReady) throw new RoomError('notNow', 'There is nothing to confirm.');
+      table.readyAt = this.now();
+      table.actionIds.push(actionId);
+      this.touch(room);
+      return;
+    }
     let action;
     try {
       action = parseAction(input.action, seat);
     } catch (e) {
       throw new RoomError('badAction', (e as Error).message);
     }
-    const s = table.state;
     if ((action.type === 'next' || action.type === 'shuffle') && s.phase === 'roundEnd' && s.lastResult) {
-      const dealer = s.lastResult.nextStarter;
-      const waited = this.now() - (table.roundEndedAt ?? 0);
-      if (seat !== dealer && waited < this.opts.dealGraceMs)
-        throw new RoomError('notDealer', `${table.names[dealer]} deals the next round.`);
+      const p = this.dealPermission(table, seat);
+      if (!p.allowed) throw new RoomError('notDealer', p.waiting ?? `${table.names[nextDealer(s.lastResult)]} deals the next round.`);
+      // Dealing for an idle winner: the engine records it as the winner's deal.
+      if (p.onBehalf) action = { ...action, seat: nextDealer(s.lastResult) };
     }
     let result;
     try {
@@ -377,10 +396,54 @@ export class RoomManager {
     table.lastBatch = { seq: result.state.seq, events: result.events };
     table.actionIds.push(actionId);
     if (table.actionIds.length > MAX_ACTION_IDS) table.actionIds.splice(0, table.actionIds.length - MAX_ACTION_IDS);
-    if (result.state.phase === 'roundEnd' && s.phase !== 'roundEnd') table.roundEndedAt = this.now();
-    if (result.state.phase === 'roundEnd' && result.events.some((e) => e.type === 'roundEnded')) table.roundEndedAt = this.now();
+    if (result.state.phase === 'roundEnd' && (s.phase !== 'roundEnd' || result.events.some((e) => e.type === 'roundEnded'))) {
+      table.roundEndedAt = this.now();
+      table.readyAt = null;
+    }
     if (result.state.phase === 'matchEnd' && s.phase !== 'matchEnd') this.tableFinished(room, table);
     this.touch(room);
+  }
+
+  /**
+   * Who may close a round review. The round winner shuffles and deals, once the loser has reviewed the round (they may
+   * still claim Ogban) or the grace period has passed. A loser who has reviewed may deal for an idle winner after the
+   * grace period. Either player may finish a deciding round: the loser at once, the winner after the grace period.
+   */
+  private dealPermission(t: TableRt, seat: Seat): { allowed: boolean; onBehalf: boolean; canReady: boolean; waiting: string | null; retryMs: number | null } {
+    const s = t.state;
+    const r = s.lastResult;
+    if (s.phase !== 'roundEnd' || !r) return { allowed: true, onBehalf: false, canReady: false, waiting: null, retryMs: null };
+    const grace = this.opts.dealGraceMs;
+    const now = this.now();
+    const sinceEnd = now - (t.roundEndedAt ?? 0);
+    const dealer = nextDealer(r);
+    const loser = other(dealer);
+    if (r.decided) {
+      const allowed = seat === loser || sinceEnd >= grace;
+      return { allowed, onBehalf: false, canReady: false, waiting: allowed ? null : `${t.names[loser]} is reviewing…`, retryMs: allowed ? null : grace - sinceEnd };
+    }
+    const readyAt = t.readyAt ?? null;
+    if (seat === dealer) {
+      // An Ogban result cannot be claimed again, so there is nothing for the loser to review.
+      const reviewing = r.kind === 'tricks' && readyAt === null && sinceEnd < grace;
+      return {
+        allowed: !reviewing,
+        onBehalf: false,
+        canReady: false,
+        waiting: reviewing ? `${t.names[loser]} is reviewing…` : null,
+        retryMs: reviewing ? grace - sinceEnd : null,
+      };
+    }
+    const canReady = r.kind === 'tricks' && readyAt === null;
+    const idleFrom = r.kind === 'tricks' ? readyAt : (t.roundEndedAt ?? 0);
+    const allowed = idleFrom !== null && now - idleFrom >= grace;
+    return {
+      allowed,
+      onBehalf: allowed,
+      canReady,
+      waiting: allowed || canReady ? null : `${t.names[dealer]} deals next…`,
+      retryMs: allowed || idleFrom === null ? null : grace - (now - idleFrom),
+    };
   }
 
   private tableFor(room: Room, userId: string, tableId: unknown): TableRt {
@@ -541,14 +604,7 @@ export class RoomManager {
       const seat = t.seats.indexOf(userId) as Seat;
       const opp = (1 - seat) as Seat;
       const s = t.state;
-      let canDeal = true;
-      let dealWaitingText: string | null = null;
-      if (s.phase === 'roundEnd' && s.lastResult) {
-        const dealer = s.lastResult.nextStarter;
-        const waited = this.now() - (t.roundEndedAt ?? 0);
-        canDeal = seat === dealer || waited >= this.opts.dealGraceMs;
-        if (!canDeal) dealWaitingText = s.lastResult.decided ? `${t.names[dealer]} is reviewing…` : `${t.names[dealer]} deals next…`;
-      }
+      const deal = this.dealPermission(t, seat);
       const isLatest = room.tables[room.tables.length - 1] === t;
       myTable = {
         id: t.id,
@@ -558,8 +614,10 @@ export class RoomManager {
         opponentOnline: this.online(room.code, t.seats[opp]),
         view: viewFor(s, seat),
         events: { seq: t.lastBatch.seq, list: t.lastBatch.events.map((e) => redactEvent(e, seat)).filter((e): e is GameEvent => !!e) },
-        canDeal,
-        dealWaitingText,
+        canDeal: deal.allowed,
+        canReady: deal.canReady,
+        dealWaitingText: deal.waiting,
+        dealRetryMs: deal.retryMs,
         rematch: { me: t.rematch.includes(userId), opponent: t.rematch.includes(t.seats[opp]) },
         canRematch: room.kind === 'match' && isLatest && s.phase === 'matchEnd',
       };

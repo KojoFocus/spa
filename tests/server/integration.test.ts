@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyAction, createMatch, viewFor, type Action, type Seat } from '../../src/engine';
+import { applyAction, createMatch, nextDealer, viewFor, type Action, type Seat } from '../../src/engine';
 import { decide, newBotMemory } from '../../src/ai/bot';
 import type { RoomView } from '../../src/shared/protocol';
 import { Player, playOut, testServer } from './harness';
@@ -162,14 +162,13 @@ describe('private two-player match', () => {
     b.disconnect();
   }, 120_000);
 
-  it('lets the round loser deal, with a grace period for the winner', async () => {
+  it('lets the round winner deal once the loser has reviewed the round', async () => {
     const { a, b, code } = await twoPlayers(50);
     await a.emit('room:start', { code });
     // Play until the first round ends.
     for (let i = 0; i < 400; i++) {
       const views = [await a.view(code), await b.view(code)];
-      const ended = views[0].myTable!.view.phase === 'roundEnd';
-      if (ended) break;
+      if (views[0].myTable!.view.phase === 'roundEnd') break;
       for (const [p, v] of [
         [a, views[0]],
         [b, views[1]],
@@ -185,18 +184,34 @@ describe('private two-player match', () => {
       }
     }
     const va = await a.view(code);
-    const vb = await b.view(code);
     expect(va.myTable!.view.phase).toBe('roundEnd');
-    const [winner, wv] = va.myTable!.canDeal && !vb.myTable!.canDeal ? [b, vb] : [a, va];
-    const loserView = winner === a ? vb : va;
-    if (loserView.myTable!.view.lastResult!.kind === 'tricks') {
-      const winnerView = winner === a ? va : vb;
-      expect(winnerView.myTable!.canDeal).toBe(false);
-      expect(winnerView.myTable!.dealWaitingText).toMatch(/deals next/);
-      await expect(winner.emit('game:act', { code, tableId: wv.myTable!.id, actionId: crypto.randomUUID(), action: { type: 'next' } })).rejects.toThrow(
-        /deals the next round/,
-      );
+    const result = va.myTable!.view.lastResult!;
+    const [winner, loser] = result.winner === va.myTable!.seat ? [a, b] : [b, a];
+    const tableId = va.myTable!.id;
+    const act = (p: Player, action: Record<string, unknown>) => p.emit('game:act', { code, tableId, actionId: crypto.randomUUID(), action });
+    if (result.kind === 'tricks') {
+      // The loser reviews first (they may still claim Ogban); the winner waits.
+      let wv = (await winner.view(code)).myTable!;
+      let lv = (await loser.view(code)).myTable!;
+      expect(wv).toMatchObject({ canDeal: false, canReady: false });
+      expect(wv.dealWaitingText).toMatch(/reviewing/);
+      expect(wv.dealRetryMs).toBeGreaterThan(0);
+      expect(lv).toMatchObject({ canDeal: false, canReady: true });
+      await expect(act(winner, { type: 'next' })).rejects.toThrow(/reviewing/);
+      await expect(act(loser, { type: 'next' })).rejects.toThrow(/deals the next round/);
+      await expect(act(winner, { type: 'ready' })).rejects.toThrow(/nothing to confirm/);
+      await act(loser, { type: 'ready' });
+      wv = (await winner.view(code)).myTable!;
+      lv = (await loser.view(code)).myTable!;
+      expect(wv.canDeal).toBe(true);
+      expect(lv).toMatchObject({ canDeal: false, canReady: false });
+      expect(lv.dealWaitingText).toMatch(/deals next/);
     }
+    await act(winner, { type: 'next', shuffle: false });
+    const next = (await loser.view(code)).myTable!;
+    expect(next.view.round).toBe(2);
+    // The loser leads the new round.
+    expect(next.view.starter).toBe(next.seat);
     a.disconnect();
     b.disconnect();
   }, 60_000);
@@ -246,7 +261,7 @@ describe('solo results', () => {
         }
       }
       if (!acted) {
-        const a: Action = { type: 'next', seat: 0, shuffle: s.stock.length < 10 };
+        const a: Action = { type: 'next', seat: nextDealer(s.lastResult!), shuffle: s.stock.length < 10 };
         s = applyAction(s, a).state;
         actions.push(a);
       }

@@ -26,7 +26,7 @@ Railway and Fly.io work the same way: build with `npm run build`, start with `np
 | `TRUST_PROXY` | behind a proxy | `1` so secure cookies work behind TLS termination. |
 | `ALLOWED_ORIGINS` | optional | Extra origins allowed to open WebSockets. The site's own origin is always allowed. |
 | `SESSION_DAYS` | optional | Session lifetime in days (default 180). |
-| `DEAL_GRACE_SECONDS` | optional | How long the round winner waits before dealing for an idle loser (default 20). |
+| `DEAL_GRACE_SECONDS` | optional | Round review grace period (default 20): the winner may deal after it even if the loser has not pressed Ready, and a loser who has pressed Ready may deal for an idle winner after it. |
 
 ## Scaling
 

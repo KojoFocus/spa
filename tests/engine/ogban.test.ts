@@ -51,8 +51,9 @@ describe('Ogban', () => {
     expect(r.state.hands).toEqual([[], []]);
     expect(r.state.dry).toEqual([null, null]);
     assertConservation(r.state);
-    // The offender starts the next round.
-    const n = applyAction(r.state, { type: 'next', seat: 0 }).state;
+    // The claimant deals the next round and the offender leads it.
+    expect(() => applyAction(r.state, { type: 'next', seat: 0 })).toThrow(/round winner/i);
+    const n = applyAction(r.state, { type: 'next', seat: 1 }).state;
     expect(n.starter).toBe(0);
   });
 

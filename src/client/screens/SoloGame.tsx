@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotDecision, BotMemory } from '../../ai/bot';
-import { applyAction, replay, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
+import { applyAction, needsShuffle, nextDealer, replay, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
 import { Table, type ActionInput } from '../components/Table';
 import { Sheet, Toast, useToast } from '../components/ui';
 import { usePrefs } from '../lib/prefs';
@@ -136,6 +136,15 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
 
   const view = useMemo(() => viewFor(state, HUMAN), [state]);
   const names: [string, string] = [prefs.name || 'You', initial.names[1]];
+  // The round winner deals. When the computer won, the player closes their review and the computer deals,
+  // shuffling only when the stock is too low.
+  const result = state.phase === 'roundEnd' ? state.lastResult : null;
+  const botDeals = !!result && !result.decided && nextDealer(result) === BOT;
+  const botDeal = () => {
+    const action: Action = { type: 'next', seat: BOT, shuffle: needsShuffle(state) };
+    const r = applyAction(state, action);
+    commit(r.state, action, r.events);
+  };
 
   const rematch = () => {
     const s = newSoloSave(initial.target, initial.difficulty, prefs.name);
@@ -159,6 +168,9 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
         events={events}
         onAction={onAction}
         opponentThinking={thinking}
+        canDeal={!botDeals}
+        onReady={botDeals ? botDeal : undefined}
+        readyLabel="Next round"
         onSelecting={setSelecting}
         onMenu={() => setPaused(true)}
         onRematch={rematch}

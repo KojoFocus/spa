@@ -11,6 +11,8 @@ async function player(browser: Browser, name: string): Promise<Page> {
 }
 
 test('two players: invite by code and link, play in real time, reconnect, finish and see records', async ({ browser }) => {
+  // A full match, with a review and a deal between rounds.
+  test.setTimeout(300_000);
   const host = await player(browser, 'Akosua');
   const guest = await player(browser, 'Kwesi');
 

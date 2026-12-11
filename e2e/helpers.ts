@@ -38,7 +38,7 @@ export async function playStep(page: Page, drag: 'touch' | 'mouse' | 'tap' = 'mo
   if (await page.getByText(/^(You win|.* wins)$/).first().isVisible().catch(() => false)) {
     if (await page.getByRole('button', { name: /Rematch|Home/ }).first().isVisible()) return false;
   }
-  for (const name of ['Finish match', 'Shuffle & deal', 'Deal', 'Keep hand']) {
+  for (const name of ['Finish match', 'Shuffle & deal', 'Deal', 'Next round', 'Ready', 'Keep hand']) {
     const b = page.getByRole('button', { name, exact: true });
     if (await b.isVisible().catch(() => false)) {
       await b.click();

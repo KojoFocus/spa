@@ -3,7 +3,7 @@
  *   npx tsx scripts/bot-arena.ts [matches=40] [target=10]
  */
 import { decide, newBotMemory, type BotMemory, type Difficulty } from '../src/ai/bot';
-import { applyAction, createMatch, viewFor, type Seat } from '../src/engine';
+import { applyAction, createMatch, nextDealer, viewFor, type Seat } from '../src/engine';
 
 const N = Number(process.argv[2] ?? 40);
 const TARGET = Number(process.argv[3] ?? 10);
@@ -22,7 +22,7 @@ function play(levels: [Difficulty, Difficulty], seed: number) {
         break;
       }
     }
-    if (!acted && s.phase === 'roundEnd') s = applyAction(s, { type: 'next', seat: 0, shuffle: s.stock.length < 10 }).state;
+    if (!acted && s.phase === 'roundEnd') s = applyAction(s, { type: 'next', seat: nextDealer(s.lastResult!), shuffle: s.stock.length < 10 }).state;
   }
   return s;
 }

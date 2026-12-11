@@ -5,6 +5,7 @@ Each rule is tagged with its source:
 
 - **[spec]**: stated in the product brief.
 - **[proto]**: established by the SPA 1.1 solo prototype (`legacy/public/solo.html`), kept as-is.
+- **[owner]**: confirmed by the game's owner (December 2026). Where this differs from the prototype, the prototype's behaviour is noted and stays available in `src/engine/rules.ts`.
 - **[decision]**: an engineering decision where the brief and the prototype are silent. It can be changed.
 - **[unconfirmed]**: a rule that still needs confirmation from the game's owner. It has a default and is configurable in `src/engine/rules.ts`.
 
@@ -16,9 +17,10 @@ Each rule is tagged with its source:
 
 ## 2. Dealing and the starting player
 
-- Each player receives five cards. The starting player deals: 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. [spec][proto]
-- The first starting player of a match is random. After that, the loser of the previous round starts. [spec][proto]
-- After a successful Ogban claim, the offender is treated as the loser and starts the next round. [proto]
+- Each player receives five cards. The dealer deals: 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. [spec]
+- The winner of a round shuffles (when they choose to, or must) and deals the next one. The first dealer of a match is random. [owner]
+- The player who did not deal, the loser of the previous round, leads the first trick. [spec][owner]
+- After a successful Ogban claim, the claimant deals and the offender leads the next round. [proto][owner]
 
 ## 3. Stock and shuffling
 
@@ -26,7 +28,9 @@ Each rule is tagged with its source:
 - A round needs 10 cards. When the stock holds fewer than 10 cards, the next round can only be dealt after a shuffle, and the players are prompted to shuffle. [spec][proto]
 - Players may shuffle voluntarily between rounds. Shuffling gathers all 35 cards and clears the played-card area. [spec]
 - The deck is never reshuffled during a round. [spec]
-- In multiplayer the round's loser (the next starter) deals; they choose Deal or Shuffle & deal. [decision]
+- Only the dealer, the round winner, may shuffle between rounds or deal. They choose Deal or Shuffle & deal. [owner]
+- Online, the winner deals once the loser has confirmed the round review (Ready), or when a grace period has passed. A loser who has confirmed may deal for an idle winner after the grace period. [decision]
+- Against the computer, the player closes the review with Next round when the computer won, and the computer shuffles only when the stock is too low. [decision]
 
 ## 4. Playing tricks
 
@@ -46,9 +50,11 @@ Points for a winning card in the final trick: [spec][proto]
 | 7 that cuts an opponent's led 6 of the same suit | 1 |
 | Any higher card | 1 |
 
-Low-card chain: if the round winner also won trick 4, and the winning cards of tricks 4 and 5 are both 6s or 7s, the trick-4 points are added. Two sixes = 6, a six and a seven = 5, two sevens = 4. [spec][proto]
+Low-card chain: walking back from the final trick, each consecutive trick that the round winner won with the **same** low card rank as the final trick adds its points. [spec][owner]
 
-- [unconfirmed] Only the last two tricks are counted. The prototype does not extend the chain to tricks 3 or earlier (for example 6, 6, 7). Configurable: `rules.lowCardChainLength` (default 2).
+- Two sixes = 6, three sixes = 9, two sevens = 4.
+- Mixed 6s and 7s do not chain: only the most recent counts. 7 then 6 = 3; 6 then 7 = 2; 6, 7, 7 = 4 (the two sevens).
+- The prototype chained any 6 or 7 from trick 4 only (6 then 7 = 5). `rules.lowCardChainSameRank = false` with `rules.lowCardChainLength = 2` restores it.
 
 ## 6. Dry
 
@@ -57,10 +63,11 @@ Low-card chain: if the round winner also won trick 4, and the winning cards of t
 - In the declared order, two consecutive cards may not share a suit unless a card of another suit sits between them: `6♠ 7♠` is invalid, `6♠ 7♥` is valid, `6♠ 8♦ 7♠` is valid. [spec][proto]
 - A declaration can be withdrawn at any time during play. A player holds at most one declaration; to change it, withdraw it and declare again before a later trick. [proto]
 - **Success:** the player wins the round, and their last *N* tricks (N = number of declared cards) were all won with declared cards. [proto]
-  - [unconfirmed] The prototype accepts the declared cards in **any order** within those last N tricks. The intended order decides only which card is exposed. Configurable: `rules.dryStrictOrder` (default `false`).
-- **Value of a successful dry:** 2 × the sum of the trick points of the dry tricks. A dry trick whose winning card has the same suit as the next dry trick's winning card does not count, which can only happen when the cards are played out of the declared order. For a single dry, a qualifying low-card chain from trick 4 adds its (undoubled) points. [proto]
-  - Single 6 = 6. Single 7 = 4. A 6 and a 7 = 10. Single 7 that cuts a 6 = 2. `6♠ 8♦ 7♠` = 2 × (3 + 1 + 2) = 12. Single 6 after a trick-4 win with a 7 = 6 + 2 = 8.
-  - [unconfirmed] The multiplier stays ×2 for triple and quadruple dries. Configurable: `rules.dryMultiplier`.
+  - [owner] The declared cards count in **any order** within those last N tricks. The declared order decides only which card is exposed. Configurable: `rules.dryStrictOrder` (default `false`).
+- **Value of a successful dry:** each dry trick's points are doubled, for any number of cards, so a triple or quadruple dry is also ×2. [proto][owner] A dry trick whose winning card has the same suit as the next dry trick's winning card does not count, which can only happen when the cards are played out of the declared order. [proto]
+  - Single 6 = 6. Single 7 = 4. A 6 and a 7 = 10. Single 7 that cuts a 6 = 2. `6♠ 8♦ 7♠` = 2 × (3 + 1 + 2) = 12.
+- A low-card chain that runs back before the dry tricks adds those tricks' points, undoubled. [proto] for a single dry; [decision] for longer chains.
+  - Single dry 6 after a trick-4 win with a 6 = 6 + 3 = 9. After a trick-4 win with a 7 it is mixed, so 6. Three sixes with the last two dried = 2 × (3 + 3) + 3 = 15.
 - A failed dry scores the round normally. There is no extra penalty. [spec]
 
 ## 7. Ogban
@@ -70,8 +77,8 @@ Low-card chain: if the round winner also won trick 4, and the winning cards of t
 - The opponent must notice and claim it. A successful claimant chooses: **+3** to their own score, or **−3** to the offender's score. Negative scores are allowed. [spec]
 - After a successful claim the round ends immediately. Dry declarations are cleared and all cards go to the discard pile. The next round is dealt from the remaining stock, or after a shuffle. The match is checked for completion. [spec]
 - Each offense can be claimed once. Offenses that are never claimed have no effect. [spec]
-- [decision] Claim window: during play, and during the round-end review before the next deal. A proof can appear in the final trick, so the review window is needed. A claim during the review replaces that round's points. In multiplayer the next deal belongs to the round's loser, which gives them time to claim. If the loser does nothing, the server continues automatically after a grace period.
-- [unconfirmed] A claim without proof is rejected and has no penalty (prototype behaviour). Configurable: `rules.falseOgbanPenalty` (default 0).
+- [decision] Claim window: during play, and during the round-end review before the next deal. A proof can appear in the final trick, so the review window is needed. A claim during the review replaces that round's points. Online, the winner cannot deal until the loser confirms the review or a grace period passes, which gives the loser time to claim.
+- [owner] A claim without proof is refused and has no penalty (as in the prototype). Configurable: `rules.falseOgbanPenalty` (default 0).
 
 ## 8. Card exchanges
 
@@ -80,7 +87,7 @@ These happen before the first trick of a round, during the exchange phase.
 - **No Ten:** all five cards are below 10. **Same suit:** all five cards share one suit. Same suit takes precedence when both apply. [spec][proto]
 - The stock must hold at least 2 cards. Two cards go to the discard pile face down and are replaced by the top two stock cards. The exchange can be repeated while the hand still qualifies. The player may always keep their hand. [spec][proto]
 - **Same suit** is a blind exchange: the opponent picks two of the requester's cards without seeing their faces. The cards are presented in a random order. [spec]
-- **No Ten:** [unconfirmed] the brief mentions "established dealer-dependent selection rules", which do not appear in the prototype or in the legacy server. Both let the requester choose their own two cards. That is the default, `rules.noTenSelector = 'self'`. Alternatives already implemented: `'opponent'` (the opponent always chooses blind) and `'dealer'` (the dealer chooses: the requester chooses if they dealt, otherwise the dealer chooses blind).
+- **No Ten:** [owner] the player who did not deal picks the two cards. If the opponent dealt, the requester picks their own two. If the requester dealt, the opponent picks two of the requester's cards blind, as in Same suit. `rules.noTenSelector = 'nonDealer'`. Alternatives: `'self'` (the requester always picks, as in the prototype) and `'opponent'` (the opponent always picks blind).
 - Exchanges are explicit actions with confirmation. Dragging a card can never trigger an exchange.
 
 ## 9. Match

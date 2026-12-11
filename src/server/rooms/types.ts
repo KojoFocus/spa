@@ -36,6 +36,8 @@ export interface TableRt {
   actionIds: string[];
   startedAt: number;
   roundEndedAt: number | null;
+  /** When the round's loser finished reviewing it. Absent in snapshots from before this field existed. */
+  readyAt?: number | null;
   recorded: boolean;
   rematch: string[];
   bracketMatch: string | null;
@@ -119,8 +121,13 @@ export interface MyTableView {
   opponentOnline: boolean;
   view: PlayerView;
   events: { seq: number; list: GameEvent[] };
+  /** Whether this player may deal (or finish the match) now. */
   canDeal: boolean;
+  /** The round's loser confirms their review, so the winner may deal. */
+  canReady: boolean;
   dealWaitingText: string | null;
+  /** Milliseconds until `canDeal` may change without a game action; the client re-checks then. */
+  dealRetryMs: number | null;
   rematch: { me: boolean; opponent: boolean };
   canRematch: boolean;
 }

@@ -1,40 +1,43 @@
 /**
- * Configurable rule options. Defaults reproduce the SPA 1.1 prototype.
- * Each option marked [unconfirmed] in docs/RULES.md lives here, so confirming a rule is a one-line change.
+ * Configurable rule options. Defaults are the rules confirmed by the game's owner (docs/RULES.md, [owner]).
+ * Where the SPA 1.1 prototype differed, its behaviour is noted and remains available.
  */
 export interface RuleConfig {
   /** Cards dealt to each player. */
   handSize: 5;
   /** Cards needed in the stock to deal a two-player round. */
   cardsPerRound: 10;
-  /** [unconfirmed] How many final tricks can chain low-card (6/7) points. Prototype: 2. */
+  /** How many final tricks can chain low-card (6/7) points. Owner: the whole run (5). Prototype: 2. */
   lowCardChainLength: number;
-  /** [unconfirmed] Whether dried cards must be played in the declared order. Prototype: false. */
+  /** Chained tricks must be won with the same rank as the final trick (6s with 6s, 7s with 7s). Owner: true. Prototype: false. */
+  lowCardChainSameRank: boolean;
+  /** Whether dried cards must be played in the declared order. Owner and prototype: false. */
   dryStrictOrder: boolean;
-  /** [unconfirmed] Multiplier for a successful dry. Prototype: 2. */
+  /** Multiplier applied to each dried card's points, for any number of cards. Owner and prototype: 2. */
   dryMultiplier: number;
   /** Ogban penalty size. */
   ogbanPenalty: number;
-  /** [unconfirmed] Points deducted from a player whose Ogban claim has no proof. Prototype: 0 (claim rejected). */
+  /** Points deducted from a player whose Ogban claim has no proof. Owner and prototype: 0 (the claim is refused). */
   falseOgbanPenalty: number;
   /**
-   * [unconfirmed] Who selects the two cards in a No Ten exchange.
-   * - 'self': the requester (prototype)
-   * - 'opponent': the opponent, blind
-   * - 'dealer': the dealer of the round; the requester if they dealt, otherwise the opponent blind
+   * Who selects the two cards in a No Ten exchange.
+   * - 'nonDealer': the player who did not deal (owner). The requester picks if the opponent dealt; if the requester dealt, the opponent picks blind.
+   * - 'self': the requester always picks (prototype)
+   * - 'opponent': the opponent always picks, blind
    */
-  noTenSelector: 'self' | 'opponent' | 'dealer';
+  noTenSelector: 'nonDealer' | 'self' | 'opponent';
 }
 
 export const DEFAULT_RULES: RuleConfig = {
   handSize: 5,
   cardsPerRound: 10,
-  lowCardChainLength: 2,
+  lowCardChainLength: 5,
+  lowCardChainSameRank: true,
   dryStrictOrder: false,
   dryMultiplier: 2,
   ogbanPenalty: 3,
   falseOgbanPenalty: 0,
-  noTenSelector: 'self',
+  noTenSelector: 'nonDealer',
 };
 
 export const MAX_TARGET = 10000;
@@ -48,10 +51,11 @@ export function normaliseTarget(value: unknown, fallback = 20): number {
 export function resolveRules(partial?: Partial<RuleConfig>): RuleConfig {
   const r = { ...DEFAULT_RULES, ...(partial ?? {}) };
   r.lowCardChainLength = Math.max(1, Math.min(5, Math.floor(r.lowCardChainLength)));
+  r.lowCardChainSameRank = r.lowCardChainSameRank !== false;
   r.dryMultiplier = Math.max(1, Math.min(10, Math.floor(r.dryMultiplier)));
   r.ogbanPenalty = Math.max(0, Math.floor(r.ogbanPenalty));
   r.falseOgbanPenalty = Math.max(0, Math.floor(r.falseOgbanPenalty));
-  if (!['self', 'opponent', 'dealer'].includes(r.noTenSelector)) r.noTenSelector = 'self';
+  if (!['nonDealer', 'self', 'opponent'].includes(r.noTenSelector)) r.noTenSelector = 'nonDealer';
   r.handSize = 5;
   r.cardsPerRound = 10;
   return r;

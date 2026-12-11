@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, exchangeReason, viewFor, type CardId, type MatchState, type Seat } from '../../src/engine';
-import { assertConservation, setup } from '../helpers';
+import { applyAction, exchangeReason, nextDealer, viewFor, type CardId, type MatchState, type Seat } from '../../src/engine';
+import { assertConservation, nextRound, run, setup } from '../helpers';
 
 const lowHand: CardId[] = ['6S', '7H', '8C', '9D', '9S'];
 const sameSuit: CardId[] = ['6H', '8H', 'TH', 'QH', 'AH'];
@@ -61,16 +61,24 @@ describe('No Ten exchange', () => {
     expect(() => applyAction(s, { type: 'exchange', seat: 1, cards: ['AC', 'KD'] })).toThrow();
   });
 
-  it('supports opponent and dealer-dependent selection rules', () => {
+  it('lets the player who did not deal pick, and supports the other selection rules', () => {
+    // Seat 1 dealt (seat 0 leads), so seat 0 picks its own two cards.
+    expect(viewFor(setup({ hands: [lowHand, normal], starter: 0, autoKeep: false }), 0).exchange.selector).toBe('self');
+    // Seat 0 dealt, so seat 1 picks two of seat 0's cards, unseen.
+    const dealt = setup({ hands: [lowHand, normal], starter: 1, autoKeep: false });
+    expect(viewFor(dealt, 0).exchange.selector).toBe('opponent');
+    expect(() => applyAction(dealt, { type: 'exchange', seat: 0, cards: ['6S', '7H'] })).toThrow(/opponent chooses/i);
+    const r = run(dealt, [
+      { type: 'requestBlind', seat: 0 },
+      { type: 'pickBlind', seat: 1, positions: [0, 1] },
+    ]);
+    expect(r.events).toContainEqual(expect.objectContaining({ type: 'exchanged', seat: 0, chooser: 1, reason: 'noTen' }));
+    assertConservation(r.state);
+    // Alternatives: the requester always picks, or the opponent always picks.
+    expect(viewFor(setup({ hands: [lowHand, normal], starter: 1, autoKeep: false, rules: { noTenSelector: 'self' } }), 0).exchange.selector).toBe('self');
     const opp = setup({ hands: [lowHand, normal], starter: 0, autoKeep: false, rules: { noTenSelector: 'opponent' } });
     expect(viewFor(opp, 0).exchange.selector).toBe('opponent');
     expect(() => applyAction(opp, { type: 'exchange', seat: 0, cards: ['6S', '7H'] })).toThrow(/opponent chooses/i);
-    // Dealer rule: seat 0 deals here, so seat 0 chooses its own cards…
-    const dealerSelf = setup({ hands: [lowHand, normal], starter: 0, autoKeep: false, rules: { noTenSelector: 'dealer' } });
-    expect(viewFor(dealerSelf, 0).exchange.selector).toBe('self');
-    // …but when seat 1 deals, seat 1 chooses seat 0's cards blind.
-    const dealerOpp = setup({ hands: [lowHand, normal], starter: 1, autoKeep: false, rules: { noTenSelector: 'dealer' } });
-    expect(viewFor(dealerOpp, 0).exchange.selector).toBe('opponent');
   });
 
   it('is unavailable when fewer than two cards remain in the stock', () => {
@@ -123,7 +131,7 @@ describe('stock, exhaustion and reshuffling', () => {
     for (let i = 0; i < 2; i++) {
       s = playRoundQuickly(s);
       for (const t of s.tricks) t.cards.forEach((c) => seen.add(c));
-      s = applyAction(s, { type: 'next', seat: 0 }).state;
+      s = nextRound(s);
       for (const c of s.hands.flat()) expect(seen.has(c)).toBe(false);
       assertConservation(s);
     }
@@ -135,13 +143,13 @@ describe('stock, exhaustion and reshuffling', () => {
     while (true) {
       s = playRoundQuickly(s);
       if (s.stock.length < 10) break;
-      s = applyAction(s, { type: 'next', seat: 0 }).state;
+      s = nextRound(s);
       rounds++;
     }
     expect(rounds).toBe(3); // 35 cards: 3 rounds of 10, 5 left.
     expect(viewFor(s, 0).needsShuffle).toBe(true);
-    expect(() => applyAction(s, { type: 'next', seat: 0 })).toThrow(/shuffle/i);
-    const shuffled = applyAction(s, { type: 'next', seat: 0, shuffle: true }).state;
+    expect(() => applyAction(s, { type: 'next', seat: nextDealer(s.lastResult!) })).toThrow(/shuffle/i);
+    const shuffled = nextRound(s, true);
     expect(shuffled.shuffles).toBe(2);
     expect(shuffled.discard).toEqual([]);
     expect(shuffled.stock.length + shuffled.hands.flat().length).toBe(35);
@@ -150,10 +158,10 @@ describe('stock, exhaustion and reshuffling', () => {
   it('allows a voluntary shuffle between rounds that clears the played-card area', () => {
     let s = setup({ hands: [normal, ['6C', '7C', '8D', 'KH', 'QC']], starter: 0 });
     s = playRoundQuickly(s);
-    s = applyAction(s, { type: 'next', seat: 0 }).state;
+    s = nextRound(s);
     s = playRoundQuickly(s);
     expect(viewFor(s, 0).earlierPlayed).toHaveLength(10);
-    const r = applyAction(s, { type: 'shuffle', seat: 1 });
+    const r = applyAction(s, { type: 'shuffle', seat: nextDealer(s.lastResult!) });
     expect(r.state.discard).toEqual([]);
     expect(r.state.stock).toHaveLength(35);
     expect(viewFor(r.state, 0).earlierPlayed).toHaveLength(0);
@@ -163,7 +171,7 @@ describe('stock, exhaustion and reshuffling', () => {
   it('shows earlier rounds as played cards (face down in the UI) until the shuffle', () => {
     let s = setup({ hands: [normal, ['6C', '7C', '8D', 'KH', 'QC']], starter: 0 });
     s = playRoundQuickly(s);
-    s = applyAction(s, { type: 'next', seat: 0 }).state;
+    s = nextRound(s);
     const v = viewFor(s, 0);
     expect(v.earlierPlayed.sort()).toEqual([...normal, '6C', '7C', '8D', 'KH', 'QC'].sort());
     expect(v.tricks).toEqual([]);

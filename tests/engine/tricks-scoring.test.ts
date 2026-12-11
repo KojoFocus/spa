@@ -69,17 +69,18 @@ describe('final-trick scoring', () => {
     expect(trickPoints(T(1, '6C', '7H', 1))).toBe(2);
   });
 
-  it('accumulates consecutive low-card wins: two sixes 6, six and seven 5, two sevens 4', () => {
-    const cases: [CardId, CardId, number][] = [
-      ['6H', '6C', 6],
-      ['7H', '6C', 5],
-      ['6H', '7C', 5],
-      ['7H', '7C', 4],
-    ];
-    for (const [c4, c5, expected] of cases) {
-      const tricks = round([T(0, c4, '8S', 0), T(0, c5, '8D', 0)]);
-      expect(scoreRound(tricks, [null, null], DEFAULT_RULES).points).toBe(expected);
-    }
+  it('chains consecutive wins with the same low card: two sixes 6, two sevens 4', () => {
+    expect(scoreRound(round([T(0, '6H', 'QS', 0), T(0, '6C', 'KS', 0)]), [null, null], DEFAULT_RULES).points).toBe(6);
+    expect(scoreRound(round([T(0, '7H', 'QS', 0), T(0, '7C', 'KS', 0)]), [null, null], DEFAULT_RULES).points).toBe(4);
+  });
+
+  it('counts only the most recent card when a 6 and a 7 are mixed', () => {
+    // 7♠ then 6♠: the final 6 alone = 3. 6♠ then 7♠: the final 7 alone = 2.
+    expect(scoreRound(round([T(0, '7S', 'QH', 0), T(0, '6S', 'KH', 0)]), [null, null], DEFAULT_RULES).points).toBe(3);
+    expect(scoreRound(round([T(0, '6S', 'QH', 0), T(0, '7S', 'KH', 0)]), [null, null], DEFAULT_RULES).points).toBe(2);
+    // The prototype chained them (5); still available as an option.
+    const proto = { ...DEFAULT_RULES, lowCardChainLength: 2, lowCardChainSameRank: false };
+    expect(scoreRound(round([T(0, '6S', 'QH', 0), T(0, '7S', 'KH', 0)]), [null, null], proto).points).toBe(5);
   });
 
   it('does not chain when trick 4 was won with a high card or by the opponent', () => {
@@ -87,10 +88,12 @@ describe('final-trick scoring', () => {
     expect(scoreRound(round([T(0, '6H', 'TH', 1), T(1, '6C', '8D', 0)]), [null, null], DEFAULT_RULES).points).toBe(3);
   });
 
-  it('counts only the last two tricks by default (configurable)', () => {
-    const tricks = round([T(0, '6H', '8S', 0), T(0, '6D', '8C', 0), T(0, '6C', '8D', 0)]);
-    expect(scoreRound(tricks, [null, null], DEFAULT_RULES).points).toBe(6);
-    expect(scoreRound(tricks, [null, null], { ...DEFAULT_RULES, lowCardChainLength: 3 }).points).toBe(9);
+  it('adds a longer run of the same low card, and a different low card breaks it', () => {
+    const sixes = round([T(0, '6H', 'QS', 0), T(0, '6D', 'KS', 0), T(0, '6C', 'JS', 0)]);
+    expect(scoreRound(sixes, [null, null], DEFAULT_RULES).points).toBe(9);
+    expect(scoreRound(sixes, [null, null], { ...DEFAULT_RULES, lowCardChainLength: 2 }).points).toBe(6);
+    const broken = round([T(0, '6H', 'QS', 0), T(0, '7D', 'KS', 0), T(0, '6C', 'JS', 0)]);
+    expect(scoreRound(broken, [null, null], DEFAULT_RULES).points).toBe(3);
   });
 });
 

@@ -45,11 +45,11 @@ Local development needs no external services. Without `DATABASE_URL`, the server
 ## Established game rules (summary; full detail in `docs/RULES.md`)
 
 - 35-card deck (6 to A in four suits, no A♠). A > K > … > 6. No trumps; only a higher card of the led suit wins.
-- Five cards each. The starter deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. The first starter is random; after that the round loser starts. The trick winner leads.
+- Five cards each. The dealer deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. The round winner shuffles and deals the next round (the engine rejects `next`/`shuffle` from anyone else); the loser (`state.starter`) leads it. The first dealer is random. The trick winner leads.
 - Following suit is required but **not enforced** (Ogban). An off-suit card cannot win. The winner of trick 5 wins the round.
-- Final-trick points: 6 = 3, 7 = 2 (7 cutting a 6 = 1), otherwise 1. If the winner also won trick 4, and both tricks were won with a 6 or 7, the trick-4 points are added.
-- Dry: before a trick begins, declare ordered cards (first card exposed, the rest hidden, no same suit back to back). It succeeds if the last N tricks are won with those cards and is then worth 2 × their points (single dry adds the trick-4 chain points). A failed dry carries no penalty.
-- Ogban: an off-suit play while holding the led suit, proven when that suit is played later in the round. The opponent claims during play or at round review and chooses +3 to themselves or −3 to the offender. The round ends and the offender starts the next one. Negative scores are allowed.
-- Exchanges (before play, stock ≥ 2): No Ten (all cards < 10; the requester picks two) and Same Suit (the opponent picks two blind). Both are repeatable.
-- The stock persists across rounds. A shuffle is required when fewer than 10 cards remain, and is optional between rounds. There is never a reshuffle mid-round.
+- Final-trick points: 6 = 3, 7 = 2 (7 cutting a 6 = 1), otherwise 1. Earlier consecutive wins with the same low rank add their points (6, 6, 6 = 9); a mixed 6 and 7 counts only the most recent.
+- Dry: before a trick begins, declare ordered cards (first card exposed, the rest hidden, no same suit back to back). It succeeds if the last N tricks are won with those cards, in any order, and each card's points are then doubled (chain tricks before the dry add their points undoubled). A failed dry carries no penalty.
+- Ogban: an off-suit play while holding the led suit, proven when that suit is played later in the round. The opponent claims during play or at round review and chooses +3 to themselves or −3 to the offender. The round ends; the claimant deals and the offender leads the next one. A claim without proof is refused, with no penalty. Negative scores are allowed.
+- Exchanges (before play, stock ≥ 2): No Ten (all cards < 10; the player who did not deal picks two, blind when it is the opponent) and Same Suit (the opponent picks two blind). Both are repeatable.
+- The stock persists across rounds. A shuffle is required when fewer than 10 cards remain, and is optional between rounds (the dealer's choice). There is never a reshuffle mid-round.
 - The match goes to the first player to reach the target (any positive integer).

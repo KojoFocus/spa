@@ -95,6 +95,7 @@ export async function playOut(code: string, players: Player[], opts: { maxSteps?
       let action: Record<string, unknown> | null = null;
       if (t.view.phase === 'roundEnd') {
         if (t.canDeal) action = { type: 'next', shuffle: t.view.needsShuffle };
+        else if (t.canReady) action = { type: 'ready' };
       } else {
         const d = decide(t.view, 'beginner', p.memory);
         if (d.action) {

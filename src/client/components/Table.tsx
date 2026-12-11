@@ -22,9 +22,12 @@ export interface TableProps {
   onAction: (a: ActionInput) => void | Promise<unknown>;
   opponentThinking?: boolean;
   opponentAway?: boolean;
-  /** Whether this player may deal the next round. */
+  /** Whether this player may deal the next round (or finish the match). The round winner deals. */
   canDeal?: boolean;
   dealWaitingText?: string;
+  /** For the round's loser when they cannot deal: confirms the review so the winner deals. */
+  onReady?: () => void;
+  readyLabel?: string;
   /** Tells a solo controller that the player is mid-selection, so the bot should wait. */
   onSelecting?: (selecting: boolean) => void;
   onMenu: () => void;
@@ -315,6 +318,8 @@ export function Table(props: TableProps) {
                   canDeal={props.canDeal ?? true}
                   waitingText={props.dealWaitingText}
                   onNext={(shuffle) => act({ type: 'next', shuffle })}
+                  onReady={props.onReady}
+                  readyLabel={props.readyLabel}
                 />
               )}
             </AnimatePresence>
@@ -594,6 +599,8 @@ function RoundSummary({
   canDeal,
   waitingText,
   onNext,
+  onReady,
+  readyLabel,
 }: {
   result: RoundResult;
   me: Seat;
@@ -602,6 +609,8 @@ function RoundSummary({
   canDeal: boolean;
   waitingText?: string;
   onNext: (shuffle: boolean) => void;
+  onReady?: () => void;
+  readyLabel?: string;
 }) {
   const nameOf = (s: Seat) => (s === me ? 'You' : names[1]);
   const total = result.lines.reduce((a, l) => a + l.points, 0);
@@ -663,6 +672,10 @@ function RoundSummary({
               </button>
             </div>
           )
+        ) : onReady ? (
+          <button className="btn btn-primary" onClick={onReady} autoFocus>
+            {readyLabel ?? 'Ready'}
+          </button>
         ) : (
           <span className="text-sm text-mist">{waitingText ?? 'Waiting…'}</span>
         )}

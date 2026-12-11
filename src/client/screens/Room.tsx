@@ -267,16 +267,20 @@ function OnlineTable({ view, send, onMenu, top }: { view: RoomView; send: Send; 
     },
     [send, t.id],
   );
-  // The dealer has a grace period; re-check permission when it ends.
+  // Dealing permission can change when a grace period ends; re-check then.
   const [, force] = useState(0);
   useEffect(() => {
-    if (t.canDeal || t.view.phase !== 'roundEnd') return;
-    const id = setTimeout(() => {
-      void emit('room:watch', { code: view.code }).catch(() => undefined);
-      force((n) => n + 1);
-    }, 21_000);
+    if (t.canDeal || t.view.phase !== 'roundEnd' || t.dealRetryMs === null) return;
+    const id = setTimeout(
+      () => {
+        void emit('room:watch', { code: view.code }).catch(() => undefined);
+        force((n) => n + 1);
+      },
+      Math.max(0, t.dealRetryMs) + 300,
+    );
     return () => clearTimeout(id);
-  }, [t.canDeal, t.view.phase, t.view.seq, view.code]);
+  }, [t.canDeal, t.dealRetryMs, t.view.phase, t.view.seq, view.code]);
+  const onReady = t.canReady ? () => void send('game:act', { tableId: t.id, actionId: crypto.randomUUID(), action: { type: 'ready' } }).catch(() => undefined) : undefined;
 
   const rematchLabel = t.rematch.me ? `Waiting for ${t.names[1]}…` : t.rematch.opponent ? `${t.names[1]} wants a rematch · Accept` : 'Rematch';
   return (
@@ -288,6 +292,7 @@ function OnlineTable({ view, send, onMenu, top }: { view: RoomView; send: Send; 
       opponentAway={!t.opponentOnline}
       canDeal={t.canDeal}
       dealWaitingText={t.dealWaitingText ?? undefined}
+      onReady={onReady}
       onMenu={onMenu}
       onRematch={t.canRematch && !t.rematch.me ? () => void send('game:rematch', { tableId: t.id }).catch(() => undefined) : undefined}
       rematchLabel={rematchLabel}

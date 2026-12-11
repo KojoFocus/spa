@@ -2,6 +2,7 @@ import {
   applyAction,
   createMatch,
   fullDeck,
+  nextDealer,
   type Action,
   type CardId,
   type GameEvent,
@@ -10,12 +11,13 @@ import {
   type Seat,
 } from '../src/engine';
 
-/** Builds a deck so that the deal gives exactly `hands` (indexed by seat) when `starter` deals. */
+/** Builds a deck so that the deal gives exactly `hands` (indexed by seat) when `starter` leads and the other seat deals. */
 export function deckFor(hands: [CardId[], CardId[]], starter: Seat, stockHead: CardId[] = []): CardId[] {
-  const o = starter === 0 ? 1 : 0;
-  const ho = hands[o];
+  const d = starter === 0 ? 1 : 0;
+  const hd = hands[d];
   const hp = hands[starter];
-  const dealt = [ho[0], ho[1], ho[2], hp[0], hp[1], hp[2], ho[3], ho[4], hp[3], hp[4]];
+  // The dealer deals 3 to the starter, 3 to themselves, 2 to the starter, 2 to themselves.
+  const dealt = [hp[0], hp[1], hp[2], hd[0], hd[1], hd[2], hp[3], hp[4], hd[3], hd[4]];
   const used = new Set([...dealt, ...stockHead]);
   if (used.size !== dealt.length + stockHead.length) throw new Error('Duplicate cards in scenario');
   return [...dealt, ...stockHead, ...fullDeck().filter((c) => !used.has(c))];
@@ -54,6 +56,11 @@ export function run(s: MatchState, actions: Action[]): { state: MatchState; even
     events.push(...r.events);
   }
   return { state: s, events };
+}
+
+/** Deals the next round as the round winner (the dealer), optionally shuffling first. */
+export function nextRound(s: MatchState, shuffle = false): MatchState {
+  return applyAction(s, { type: 'next', seat: nextDealer(s.lastResult!), shuffle }).state;
 }
 
 /** Plays tricks given as [leaderCard, followerCard] pairs, following whoever is on turn. */

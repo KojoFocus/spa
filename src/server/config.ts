@@ -24,7 +24,7 @@ export const config = {
   sessionDays: int('SESSION_DAYS', 180),
   /** Trust X-Forwarded-* headers from a reverse proxy (needed for secure cookies behind TLS termination). */
   trustProxy: process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true',
-  /** Seconds the round winner waits before they may deal for an idle loser. */
+  /** Round review grace: the winner may deal after it without the loser's Ready; a ready loser may deal for an idle winner. */
   dealGraceSeconds: int('DEAL_GRACE_SECONDS', 20),
   migrationsDir: process.env.MIGRATIONS_DIR ?? path.resolve(process.cwd(), 'drizzle'),
 };

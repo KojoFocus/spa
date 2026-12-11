@@ -1,6 +1,6 @@
 # Progress tracker
 
-Last updated 2026-12-10.
+Last updated 2026-12-11.
 
 Status key:
 - ✅ **Done**: implemented and covered by automated tests (Vitest or Playwright).
@@ -8,7 +8,7 @@ Status key:
 - 🟡 **Untested**: implemented, not yet verified.
 - ⬜ **Not done**.
 
-Test totals: **89 Vitest tests** (engine, AI, brackets and teams, server integration) and **10 Playwright tests** (mobile and desktop viewports), all passing. `npm run lint` (ESLint and tsc) is clean, and the production build has been smoke-tested.
+Test totals: **90 Vitest tests** (engine, AI, brackets and teams, server integration) and **10 Playwright tests** (mobile and desktop viewports), all passing. `npm run lint` (ESLint and tsc) is clean, and the production build has been smoke-tested.
 
 ## Phases
 
@@ -31,13 +31,13 @@ Test totals: **89 Vitest tests** (engine, AI, brackets and teams, server integra
 | Feature | Status | Evidence |
 |---|---|---|
 | 35-card deck, no duplicates, hierarchy, no trumps | ✅ | `tests/engine/deck-deal.test.ts` |
-| Deal order 3-3-2-2, random first starter, loser starts | ✅ | same |
+| Deal order 3-3-2-2, random first dealer, winner shuffles and deals, loser leads | ✅ | same |
 | Follow suit not enforced; off-suit cannot win; trick winner leads | ✅ | `tricks-scoring.test.ts` |
-| Final-trick scoring, 7 cutting 6, low-card chain | ✅ | same |
+| Final-trick scoring, 7 cutting 6, same-rank low-card chain (mixed 6/7 counts the most recent) | ✅ | same |
 | Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
 | Dry scoring: single, double, triple, quadruple, out-of-order, failure | ✅ | same |
 | Ogban: offense tracking, proof, +3/−3, negative scores, round end, review-time claim, match check | ✅ | `ogban.test.ts` |
-| No Ten exchange (self, opponent and dealer selection), Same Suit blind exchange, repeats | ✅ | `exchange-stock.test.ts` |
+| No Ten exchange (non-dealer picks; self and opponent modes), Same Suit blind exchange, repeats | ✅ | `exchange-stock.test.ts` |
 | Stock carry-over, exhaustion, required and voluntary shuffle, played-area clearing | ✅ | same |
 | Match completion, any target, resign | ✅ | `tricks-scoring.test.ts` |
 | Hidden-information redaction, deterministic replay, 150-match fuzz | ✅ | `views-fuzz.test.ts` |
@@ -74,7 +74,7 @@ Test totals: **89 Vitest tests** (engine, AI, brackets and teams, server integra
 | Hidden cards never sent to the opponent | ✅ | integration (every payload) and e2e DOM check |
 | Duplicate action ids applied once | ✅ | integration |
 | Reconnection, presence, resume after server restart | ✅ | integration and e2e reload |
-| Loser deals with a grace period for the winner | ✅ | integration |
+| Winner deals after the loser's review (Ready), grace period, dealing for an idle winner | ✅ | integration (review and deal), e2e full match |
 | Rematch | ✅ | integration |
 
 ### Accounts and records
@@ -111,11 +111,13 @@ Test totals: **89 Vitest tests** (engine, AI, brackets and teams, server integra
 4. Add Playwright coverage for exchange, team and tournament flows in the browser, and for the account UI.
 5. Commission the original artwork (card backs and branding) to replace the temporary CSS patterns.
 
-## Open rule questions
+## Rule questions answered (December 2026)
 
-These are tagged [unconfirmed] in `docs/RULES.md`. Each is a one-line setting in `src/engine/rules.ts`.
-1. **No Ten selection:** what are the dealer-dependent rules? The default is that the requester picks. `'opponent'` and `'dealer'` modes exist.
-2. **Dry order:** must dried cards be played in the declared order? The default is any order (prototype).
-3. **Dry multiplier** for three or more cards: is it ×2? The default is ×2.
-4. **Low-card chain:** do three or more consecutive 6/7 wins all count? The default is the last two only (prototype).
-5. **False Ogban claim:** is there a penalty? The default is none (prototype).
+The game's owner answered the five open questions; `docs/RULES.md` tags these rules [owner].
+1. **No Ten selection:** the player who did not deal picks. The round winner shuffles and deals.
+2. **Dry order:** any order.
+3. **Dry multiplier:** each card's points are doubled, for any number of cards.
+4. **Low-card chain:** only a run of the same low card counts; with a 6 and a 7 mixed, only the most recent counts.
+5. **False Ogban claim:** no penalty; the claim is refused.
+
+Still a [decision], open to change: a low-card chain that runs back before a multi-card dry adds those tricks undoubled, as the prototype did for a single dry.

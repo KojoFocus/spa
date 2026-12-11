@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decide, newBotMemory, PROFILES, type BotMemory, type Difficulty } from '../../src/ai/bot';
 import { provenOffensesPublic } from '../../src/ai/knowledge';
-import { applyAction, createMatch, RuleError, suit, viewFor, type MatchState, type Seat } from '../../src/engine';
+import { applyAction, createMatch, nextDealer, RuleError, suit, viewFor, type MatchState, type Seat } from '../../src/engine';
 import { setup } from '../helpers';
 
 function mulberry(seed: number) {
@@ -14,7 +14,7 @@ function mulberry(seed: number) {
   };
 }
 
-/** Plays a bot-vs-bot match. Seat 1 deals with round transitions on behalf of both. */
+/** Plays a bot-vs-bot match. The round winner deals, shuffling only when needed. */
 function botMatch(levels: [Difficulty, Difficulty], seed: number, target = 10, maxSteps = 3000): MatchState {
   let s = createMatch({ target, seed }).state;
   const mem: BotMemory[] = [newBotMemory(), newBotMemory()];
@@ -34,7 +34,7 @@ function botMatch(levels: [Difficulty, Difficulty], seed: number, target = 10, m
       }
     }
     if (!acted) {
-      if (s.phase === 'roundEnd') s = applyAction(s, { type: 'next', seat: 0, shuffle: s.stock.length < 10 }).state;
+      if (s.phase === 'roundEnd') s = applyAction(s, { type: 'next', seat: nextDealer(s.lastResult!), shuffle: s.stock.length < 10 }).state;
       else throw new Error(`Stalled in phase ${s.phase}`);
     }
   }

@@ -28,7 +28,7 @@ test('capture key screens', async ({ page, browser }) => {
       await page.screenshot({ path: out('03-table-mid-round') });
       midShot = true;
     }
-    if (!summary && (await page.getByRole('button', { name: /^(Deal|Shuffle & deal|Finish match)$/ }).first().isVisible())) {
+    if (!summary && (await page.getByRole('button', { name: /^(Deal|Shuffle & deal|Next round|Ready|Finish match)$/ }).first().isVisible())) {
       await page.waitForTimeout(400);
       await page.screenshot({ path: out('04-round-summary') });
       summary = true;

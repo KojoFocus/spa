@@ -87,7 +87,7 @@ export interface RoundResult {
   /** True when a later Ogban claim replaced this trick result. */
   voided: boolean;
   scores: number[];
-  /** Starter of the next round (the loser). */
+  /** Leads the next round: the loser (or the Ogban offender). The other seat, `winner`, shuffles and deals. */
   nextStarter: Seat;
   /** True when a score has reached the target: the next `next` action ends the match. */
   decided: boolean;
@@ -117,7 +117,7 @@ export interface MatchState {
   phase: Phase;
   scores: number[];
   round: number;
-  /** The starting player (and dealer) of the current round. */
+  /** Leads the first trick of the current round (the previous round's loser). The other seat dealt. */
   starter: Seat;
   stock: CardId[];
   discard: DiscardEntry[];
@@ -155,7 +155,7 @@ export type ActionType = Action['type'];
 
 export type GameEvent =
   | { type: 'shuffled'; round: number }
-  | { type: 'dealt'; round: number; starter: Seat }
+  | { type: 'dealt'; round: number; starter: Seat; dealer: Seat }
   | { type: 'exchangePhase'; ready: boolean[] }
   | { type: 'kept'; seat: Seat }
   | { type: 'blindRequested'; seat: Seat; chooser: Seat; reason: ExchangeReason }

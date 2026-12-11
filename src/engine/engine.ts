@@ -19,7 +19,7 @@ export interface MatchOptions {
   target: number;
   seed: number | string;
   rules?: Partial<RuleConfig>;
-  /** Force the first starter (tests). Random by default. */
+  /** Force the first starter, who leads round 1; the other seat deals it (tests). Random by default. */
   starter?: Seat;
   /** Preset order for the first deck (tests and scripted tutorials). Must be a permutation of the 35-card deck. */
   deck?: CardId[];
@@ -115,10 +115,10 @@ export function applyAction(state: MatchState, action: Action): ApplyResult {
       claimOgban(s, action.seat, action.penalty, events);
       break;
     case 'shuffle':
-      shuffleBetweenRounds(s, events);
+      shuffleBetweenRounds(s, action.seat, events);
       break;
     case 'next':
-      next(s, !!action.shuffle, events);
+      next(s, action.seat, !!action.shuffle, events);
       break;
     case 'resign':
       resign(s, action.seat, events);
@@ -158,29 +158,41 @@ export function canExchange(s: MatchState, seat: Seat): boolean {
   return s.stock.length >= 2 && exchangeReason(s.hands[seat], s.rules.handSize) !== null;
 }
 
+/** The seat that dealt the current round: the opponent of the starter. */
+export function dealerOf(s: Pick<MatchState, 'starter'>): Seat {
+  return other(s.starter);
+}
+
+/** The seat that shuffles and deals after this result: the round winner, or the Ogban claimant. */
+export function nextDealer(r: Pick<RoundResult, 'nextStarter'>): Seat {
+  return other(r.nextStarter);
+}
+
 /** Who selects the cards for `seat`'s exchange. */
 export function exchangeSelector(s: MatchState, seat: Seat, reason: ExchangeReason): 'self' | 'opponent' {
   if (reason === 'sameSuit') return 'opponent';
   const rule = s.rules.noTenSelector;
   if (rule === 'self') return 'self';
   if (rule === 'opponent') return 'opponent';
-  return s.starter === seat ? 'self' : 'opponent';
+  // The player who did not deal picks.
+  return seat === dealerOf(s) ? 'opponent' : 'self';
 }
 
 function dealRound(s: MatchState, events: GameEvent[]) {
   if (s.stock.length < s.rules.cardsPerRound) throw new RuleError('shuffleRequired', 'Not enough cards: shuffle first.');
   s.round++;
   const p = s.starter;
-  const o = other(p);
+  const dealer = other(p);
   s.hands = [[], []];
-  for (const n of [3, 2]) for (const seat of [o, p]) s.hands[seat].push(...s.stock.splice(0, n));
+  // The dealer deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves.
+  for (const n of [3, 2]) for (const seat of [p, dealer]) s.hands[seat].push(...s.stock.splice(0, n));
   s.trick = { leader: p, cards: [null, null] };
   s.turn = p;
   s.tricks = [];
   s.dry = [null, null];
   s.offenses = [];
   s.exchange = { ready: [!canExchange(s, 0), !canExchange(s, 1)], pending: [null, null], counts: [0, 0] };
-  events.push({ type: 'dealt', round: s.round, starter: p });
+  events.push({ type: 'dealt', round: s.round, starter: p, dealer });
   if (s.exchange.ready.every(Boolean)) startPlay(s, events);
   else {
     s.phase = 'exchange';
@@ -446,9 +458,15 @@ function requireRoundEnd(s: MatchState) {
   if (s.phase !== 'roundEnd') throw new RuleError('roundNotOver', 'Finish the round first.');
 }
 
-function shuffleBetweenRounds(s: MatchState, events: GameEvent[]) {
+/** The round winner shuffles and deals. */
+function requireDealer(s: MatchState, seat: Seat) {
+  if (seat !== nextDealer(s.lastResult!)) throw new RuleError('notDealer', 'The round winner shuffles and deals.');
+}
+
+function shuffleBetweenRounds(s: MatchState, seat: Seat, events: GameEvent[]) {
   requireRoundEnd(s);
   if (s.lastResult?.decided) throw new RuleError('matchDecided', 'The match is decided.');
+  requireDealer(s, seat);
   doShuffle(s, events);
 }
 
@@ -457,14 +475,16 @@ export function needsShuffle(s: MatchState): boolean {
   return s.stock.length < s.rules.cardsPerRound;
 }
 
-function next(s: MatchState, shuffle: boolean, events: GameEvent[]) {
+function next(s: MatchState, seat: Seat, shuffle: boolean, events: GameEvent[]) {
   requireRoundEnd(s);
   const result = s.lastResult!;
+  // Either player may close the review of a deciding round.
   if (result.decided) {
     const winner = (s.scores[0] >= s.target ? 0 : 1) as Seat;
     endMatch(s, winner, null, events);
     return;
   }
+  requireDealer(s, seat);
   if (!shuffle && needsShuffle(s)) throw new RuleError('shuffleRequired', 'Not enough cards for another round: shuffle first.');
   if (shuffle) doShuffle(s, events);
   s.starter = result.nextStarter;

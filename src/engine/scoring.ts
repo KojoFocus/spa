@@ -42,11 +42,14 @@ export function drySucceeded(tricks: readonly TrickRecord[], seat: Seat, d: DryD
 }
 
 /**
- * Scores a completed round (five tricks). Reproduces the SPA 1.1 prototype:
+ * Scores a completed round (five tricks):
  *  - final trick points;
- *  - low-card chain: earlier consecutive wins by the same player with 6/7 add their points (last two tricks by default);
+ *  - low-card chain: walking back from the final trick, consecutive wins by the same player with the same low rank
+ *    (6s after a final 6, 7s after a final 7) add their points. A mixed 6 and 7 stops the chain, so only the most
+ *    recent counts. `lowCardChainSameRank: false` and `lowCardChainLength: 2` restore the prototype;
  *  - a successful dry replaces this with multiplier × the summed points of the dry tricks, skipping a trick whose
- *    winning card shares a suit with the next dry trick's card. A single dry also adds the chain's earlier points.
+ *    winning card shares a suit with the next dry trick's card. Chain tricks before the dry tricks add their points
+ *    undoubled (the prototype's single-dry bonus).
  */
 export function scoreRound(
   tricks: readonly TrickRecord[],
@@ -59,10 +62,12 @@ export function scoreRound(
 
   // Low-card chain, walking back from the final trick.
   const chain: TrickRecord[] = [last];
-  if (isLow(last.cards[w])) {
+  const finalCard = last.cards[w];
+  if (isLow(finalCard)) {
     for (let i = tricks.length - 2; i >= 0 && chain.length < rules.lowCardChainLength; i--) {
       const t = tricks[i];
-      if (t.winner !== w || !isLow(t.cards[w])) break;
+      const c = t.cards[w];
+      if (t.winner !== w || !isLow(c) || (rules.lowCardChainSameRank && rank(c) !== rank(finalCard))) break;
       chain.unshift(t);
     }
   }
@@ -83,7 +88,8 @@ export function scoreRound(
       const tail = tricks.slice(-d.cards.length);
       const eligible = tail.filter((t, i) => i === tail.length - 1 || suit(t.cards[w]) !== suit(tail[i + 1].cards[w]));
       const base = eligible.reduce((sum, t) => sum + trickPoints(t), 0);
-      const bonus = d.cards.length === 1 ? chainEarlier.reduce((sum, t) => sum + trickPoints(t), 0) : 0;
+      const beforeDry = chainEarlier.filter((t) => !tail.includes(t));
+      const bonus = beforeDry.reduce((sum, t) => sum + trickPoints(t), 0);
       points = rules.dryMultiplier * base + bonus;
       dryPoints = points;
       lines.length = 0;
@@ -96,7 +102,7 @@ export function scoreRound(
       }
       lines.push({ label: `Dry × ${rules.dryMultiplier}`, points: rules.dryMultiplier * base - base });
       if (bonus) {
-        for (const t of chainEarlier) lines.push({ label: `Trick ${tricks.indexOf(t) + 1} · ${cardLabel(t.cards[w])}`, points: trickPoints(t) });
+        for (const t of beforeDry) lines.push({ label: `Trick ${tricks.indexOf(t) + 1} · ${cardLabel(t.cards[w])}`, points: trickPoints(t) });
       }
     }
   }

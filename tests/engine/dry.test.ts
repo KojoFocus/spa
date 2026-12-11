@@ -12,7 +12,7 @@ const filler = (n: number): TrickRecord[] =>
   ].slice(0, n);
 const dry = (cards: CardId[]) => ({ cards, beforeTrick: 5 - cards.length });
 
-describe('dry scoring (prototype formula)', () => {
+describe('dry scoring', () => {
   it('single dry: six = 6, seven = 4, seven cutting a six = 2', () => {
     expect(scoreRound([...filler(4), T(0, '6H', '9C', 0)], [dry(['6H']), null], DEFAULT_RULES).points).toBe(6);
     expect(scoreRound([...filler(4), T(0, '7H', '9C', 0)], [dry(['7H']), null], DEFAULT_RULES).points).toBe(4);
@@ -39,9 +39,15 @@ describe('dry scoring (prototype formula)', () => {
     ).toBe(2 * (3 + 3 + 2 + 3));
   });
 
-  it('a single dry adds the undoubled trick-4 low-card chain', () => {
-    // Trick 4 won with a 7 (2), dry 6 in trick 5 (2 × 3) = 8.
-    expect(scoreRound([...filler(3), T(0, '7S', '9H', 0), T(0, '6H', '9C', 0)], [dry(['6H']), null], DEFAULT_RULES).points).toBe(8);
+  it('adds the undoubled points of a same-rank chain that runs back before the dry', () => {
+    // Trick 4 won with a 6 (3), dry 6 in trick 5 (2 × 3) = 9.
+    expect(scoreRound([...filler(3), T(0, '6S', '9H', 0), T(0, '6H', '9C', 0)], [dry(['6H']), null], DEFAULT_RULES).points).toBe(9);
+    // A 7 then a dry 6 is mixed, so the 7 does not chain: 6.
+    expect(scoreRound([...filler(3), T(0, '7S', '9H', 0), T(0, '6H', '9C', 0)], [dry(['6H']), null], DEFAULT_RULES).points).toBe(6);
+    // Three sixes with the last two dried: 2 × (3 + 3) + 3 = 15.
+    expect(
+      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(0, '6D', '9C', 0), T(0, '6H', 'QS', 0)], [dry(['6D', '6H']), null], DEFAULT_RULES).points,
+    ).toBe(15);
   });
 
   it('skips a dry trick whose card shares a suit with the next one (out-of-order play)', () => {
