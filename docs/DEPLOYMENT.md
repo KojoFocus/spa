@@ -18,7 +18,7 @@ The repository includes `vercel.json` and `scripts/vercel-build.mjs`, which writ
 ### One-time setup
 
 1. **Add a database.** In the Vercel dashboard, open the project, then **Storage → Create Database → Neon (Serverless Postgres)**. Connect it to the Production and Preview environments. Neon adds `DATABASE_URL` and `DATABASE_URL_UNPOOLED`, which SPA reads automatically.
-2. **Pick nearby regions.** Put the database and the functions in the same region (for players in West Africa, Frankfurt: Neon `aws-eu-central-1` and Vercel `fra1`). Set the function region under **Settings → Functions**.
+2. **Pick nearby regions.** Put the database and the functions in the same region (for players in West Africa, London: Neon region `lhr1` and Vercel `lhr1`; Frankfurt, `fra1`, is next closest). Neon cannot move a database to another region later. Set the function region under **Settings → Functions**.
 3. **Fluid compute** must be on (**Settings → Functions**). It is the default for new projects, and Vercel requires it for WebSockets.
 4. **Redeploy** (or push to `main`). The build applies database migrations before the new version goes live.
 
