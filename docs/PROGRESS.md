@@ -23,7 +23,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | 7. Team matches | ✅ server and sockets, 🟡 browser UI |
 | 8. Tournaments | ✅ server and sockets, 🟡 browser UI |
 | 9. Security, mobile, E2E | ✅ core, see the open items |
-| 10. Deployment preparation | ✅ build and start, health check, docs, Vercel build output, several instances; 🟡 Dockerfile; Vercel with Neon pending the database |
+| 10. Deployment preparation | ✅ build and start, health check, docs, live on Vercel with Neon Postgres, several instances; 🟡 Dockerfile |
 
 ## Feature detail
 
@@ -100,10 +100,10 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 |---|---|
 | `npm install`, `dev`, `build`, `start`, `test`, `lint` | ✅ |
 | Health check, security headers and CSP, rate limits, error handling | ✅ |
-| PostgreSQL through `DATABASE_URL` (node-postgres driver) | 🟡 same schema and migrations; only PGlite was exercised here |
+| PostgreSQL through `DATABASE_URL` (node-postgres driver) | ✅ Neon in production (migrations, row locks, LISTEN/NOTIFY, records) |
 | Dockerfile | 🟡 not built here (no Docker available) |
 | Legacy `records.json` import | 🟡 |
-| Vercel: Build Output (CDN client, one function for `/api`, WebSocket), build-time migrations, 503 without a database | ✅ bundle smoke-tested locally; 🟡 live check after Neon is connected |
+| Vercel: Build Output (CDN client, one function for `/api`, WebSocket), build-time migrations, 503 without a database | ✅ live check on production (December 2026): full two-player match over WebSockets, cross-origin socket refused, presence, records in Neon, no hidden-card leaks |
 
 ## Known limitations and next steps
 
