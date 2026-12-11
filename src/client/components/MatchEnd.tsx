@@ -17,18 +17,18 @@ interface Props {
 export function MatchEnd({ won, names, scores, resigned, onRematch, rematchLabel = 'Rematch', onHome, extra }: Props) {
   const reduced = reducedMotion();
   useEffect(() => {
-    play(won ? 'victory' : 'lose');
+    if (won) play('victory');
   }, [won]);
   return (
     <motion.div
-      className="fixed inset-0 z-40 grid place-items-center bg-black/60 px-6"
+      className="fixed inset-0 z-40 grid place-items-center bg-black/60 px-6 backdrop-blur-[2px]"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: reduced ? 0 : 0.4 }}
     >
       {won && !reduced && <GoldBurst />}
       <motion.div
-        className={`relative w-full max-w-sm rounded-[28px] border p-8 text-center shadow-2xl ${
+        className={`relative max-h-[calc(100dvh-16px)] w-full max-w-sm overflow-y-auto rounded-[28px] border p-8 text-center shadow-2xl short:p-5 ${
           won ? 'border-gold/50 bg-gradient-to-b from-[#2a4a3f] to-felt-raised' : 'border-white/10 bg-felt-raised'
         }`}
         style={won ? { boxShadow: '0 0 80px rgb(232 194 121 / 0.35)' } : undefined}

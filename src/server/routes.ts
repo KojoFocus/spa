@@ -225,7 +225,7 @@ export function apiRouter(database: Database, manager: RoomManager): Router {
           if (a?.seat !== 0 && a?.seat !== 1) throw new RuleError('badAction', 'Invalid seat');
           return parseAction(a, a.seat as 0 | 1);
         });
-        const start = createMatch({ target, seed });
+        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt' });
         state = start.state;
         events.push(...start.events);
         for (const a of actions) {

@@ -5,7 +5,8 @@ export type Seat = 0 | 1;
 export const SEATS: readonly Seat[] = [0, 1];
 export const other = (s: Seat): Seat => (s === 0 ? 1 : 0);
 
-export type Phase = 'exchange' | 'play' | 'roundEnd' | 'matchEnd';
+/** `deal`: before round 1, waiting for the first dealer to shuffle and deal (`opening: 'dealer'`). */
+export type Phase = 'deal' | 'exchange' | 'play' | 'roundEnd' | 'matchEnd';
 export type ExchangeReason = 'noTen' | 'sameSuit';
 export type OgbanPenalty = 'add' | 'deduct';
 

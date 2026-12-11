@@ -3,7 +3,7 @@ import { RulesSheet } from '../components/Rules';
 import { BackButton, Segmented, Spinner, Toast, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { setPrefs, usePrefs } from '../lib/prefs';
-import { back } from '../lib/router';
+import { back, navigate } from '../lib/router';
 import { setMe, useSession, type Me } from '../lib/session';
 
 export function Settings() {
@@ -44,9 +44,14 @@ export function Settings() {
       </Section>
 
       <Section title="Game">
-        <button className="btn w-full" onClick={() => setRules(true)}>
-          How to play
-        </button>
+        <div className="grid gap-2">
+          <button className="btn w-full" onClick={() => setRules(true)}>
+            How to play
+          </button>
+          <button className="btn w-full" onClick={() => navigate('/collection')}>
+            Card collection
+          </button>
+        </div>
       </Section>
       <RulesSheet open={rules} onClose={() => setRules(false)} />
     </div>

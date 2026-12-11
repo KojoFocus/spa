@@ -45,7 +45,8 @@ test('capture key screens', async ({ page, browser }) => {
   await page.screenshot({ path: out('07-collection') });
 
   await page.goto('/');
-  await page.getByRole('button', { name: 'Team match' }).click();
+  await page.getByRole('button', { name: 'Play with friends' }).click();
+  await page.getByRole('group', { name: 'Format' }).getByRole('button', { name: 'Teams' }).click();
   await page.screenshot({ path: out('08-team-setup') });
   await page.getByRole('button', { name: 'Create room' }).click();
   await expect(page.getByLabel(/Room code/)).toBeVisible();

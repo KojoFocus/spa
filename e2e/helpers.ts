@@ -38,6 +38,15 @@ export async function playStep(page: Page, drag: 'touch' | 'mouse' | 'tap' = 'mo
   if (await page.getByText(/^(You win|.* wins)$/).first().isVisible().catch(() => false)) {
     if (await page.getByRole('button', { name: /Rematch|Home/ }).first().isVisible()) return false;
   }
+  // The opponent asked for a blind exchange: pick two of their face-down cards.
+  const blind = page.getByRole('dialog', { name: 'Choose cards for the exchange' });
+  if (await blind.isVisible().catch(() => false)) {
+    await blind.getByRole('button', { name: 'Card 1', exact: true }).click();
+    await blind.getByRole('button', { name: 'Card 2', exact: true }).click();
+    await blind.getByRole('button', { name: 'Exchange these two' }).click();
+    await page.waitForTimeout(400);
+    return true;
+  }
   for (const name of ['Finish match', 'Shuffle & deal', 'Deal', 'Next round', 'Ready', 'Keep hand']) {
     const b = page.getByRole('button', { name, exact: true });
     if (await b.isVisible().catch(() => false)) {

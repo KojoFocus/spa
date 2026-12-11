@@ -32,6 +32,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 |---|---|---|
 | 35-card deck, no duplicates, hierarchy, no trumps | ✅ | `tests/engine/deck-deal.test.ts` |
 | Deal order 3-3-2-2, random first dealer, winner shuffles and deals, loser leads | ✅ | same |
+| Opening: the first dealer shuffles and deals round 1 (`opening: 'dealer'`); others wait; replay | ✅ | `deck-deal.test.ts`, `tests/server/integration.test.ts` |
 | Follow suit not enforced; off-suit cannot win; trick winner leads | ✅ | `tricks-scoring.test.ts` |
 | Final-trick scoring, 7 cutting 6, same-rank low-card chain (mixed 6/7 counts the most recent) | ✅ | same |
 | Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
@@ -54,15 +55,18 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 ### Client
 | Feature | Status | Evidence |
 |---|---|---|
-| Home with the six primary modes; secondary settings and collection | ✅ | `e2e/solo.spec.ts` |
+| Home with two primary actions (play friends, play computer) and join by code; 1 v 1, teams and tournaments as formats of Play with friends; records and settings in the header, card collection in Settings | ✅ | `e2e/solo.spec.ts` |
+| Responsive layout: table, home and lobby fit the screen without scrolling from small phones (375×667) to 1920×1080, portrait and landscape (phones held sideways included); card size follows screen height | ✅ checked at seven sizes, 👁 on real devices | e2e on Pixel 7 and desktop |
 | Minimal setup sheets; preferences remembered | ✅ / 👁 | e2e plus screenshots |
 | Solo play: drag (mouse and touch), tap twice, keyboard (Enter, Space, arrows) | ✅ | `e2e/solo.spec.ts`, `e2e/online.spec.ts` |
 | Short or accidental drags do not play | ✅ | `e2e/solo.spec.ts` |
 | Resume a solo match after reload; pause, home, resign | ✅ resume, 👁 menu |  |
 | Opponent card flight and flip; trick slides to the pile; earlier rounds face down; summary after the last trick | 👁 | screenshots |
+| Stock on the table; riffle shuffle and 3-3-2-2 deal shown to both players, own cards turn over as they land | ✅ opening, 👁 frames | `e2e/solo.spec.ts`; frame captures at three sizes |
+| Card-table sounds (slap, last-card slam, riffle, deal flick, trick sweep, knock for Ogban), made with Web Audio | 👁 | rendered offline to WAV, no clipping; listening test pending |
 | Dry UI (ordered selection, exposure, withdraw, dried cards draggable) | ✅ declare and withdraw, 👁 the rest | e2e |
 | Ogban sheet (+3/−3), unproven claim refused | ✅ | e2e |
-| Exchange UI (self-pick, ask the opponent, blind pick sheet) | 🟡 | engine tested, UI not automated |
+| Exchange UI (self-pick, ask the opponent, blind pick sheet) | 🟡 | engine tested; the blind pick sheet is used by the e2e helper |
 | Victory gold effect and fanfare; reduced-motion and sound settings | 👁 | screenshot; sound not automated |
 | Card themes (classic, kente, adinkra, woven, minimal), saved per player | 👁 | screenshot |
 

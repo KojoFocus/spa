@@ -3,6 +3,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import {
   applyAction,
   createMatch,
+  dealerOf,
   nextDealer,
   normaliseTarget,
   other,
@@ -314,7 +315,7 @@ export class RoomManager {
 
   private newTable(room: Room, seats: [string, string], label: string, bracketMatch: string | null, teamId: string | null): TableRt {
     const seed = randomInt(0, 2 ** 32 - 1);
-    const { state, events } = createMatch({ target: room.settings.target, seed });
+    const { state, events } = createMatch({ target: room.settings.target, seed, opening: 'dealer' });
     const t: TableRt = {
       id: randomUUID(),
       label,
@@ -410,11 +411,12 @@ export class RoomManager {
     } catch (e) {
       throw new RoomError('badAction', (e as Error).message);
     }
-    if ((action.type === 'next' || action.type === 'shuffle') && s.phase === 'roundEnd' && s.lastResult) {
+    const dealer = s.phase === 'deal' ? dealerOf(s) : s.phase === 'roundEnd' && s.lastResult ? nextDealer(s.lastResult) : null;
+    if ((action.type === 'next' || action.type === 'shuffle') && dealer !== null) {
       const p = this.dealPermission(table, seat);
-      if (!p.allowed) throw new RoomError('notDealer', p.waiting ?? `${table.names[nextDealer(s.lastResult)]} deals the next round.`);
-      // Dealing for an idle winner: the engine records it as the winner's deal.
-      if (p.onBehalf) action = { ...action, seat: nextDealer(s.lastResult) };
+      if (!p.allowed) throw new RoomError('notDealer', p.waiting ?? `${table.names[dealer]} deals the next round.`);
+      // Dealing for an idle dealer: the engine records it as the dealer's own deal.
+      if (p.onBehalf) action = { ...action, seat: dealer };
     }
     let result;
     try {
@@ -440,13 +442,27 @@ export class RoomManager {
    * Who may close a round review. The round winner shuffles and deals, once the loser has reviewed the round (they may
    * still claim Ogban) or the grace period has passed. A loser who has reviewed may deal for an idle winner after the
    * grace period. Either player may finish a deciding round: the loser at once, the winner after the grace period.
+   * Before round 1 the randomly chosen dealer shuffles and deals; the other player may do it for them after the grace period.
    */
   private dealPermission(t: TableRt, seat: Seat): { allowed: boolean; onBehalf: boolean; canReady: boolean; waiting: string | null; retryMs: number | null } {
     const s = t.state;
     const r = s.lastResult;
-    if (s.phase !== 'roundEnd' || !r) return { allowed: true, onBehalf: false, canReady: false, waiting: null, retryMs: null };
     const grace = this.opts.dealGraceMs;
     const now = this.now();
+    if (s.phase === 'deal') {
+      const first = dealerOf(s);
+      if (seat === first) return { allowed: true, onBehalf: false, canReady: false, waiting: null, retryMs: null };
+      const since = now - t.startedAt;
+      const allowed = since >= grace;
+      return {
+        allowed,
+        onBehalf: allowed,
+        canReady: false,
+        waiting: allowed ? null : `${t.names[first]} shuffles first…`,
+        retryMs: allowed ? null : grace - since,
+      };
+    }
+    if (s.phase !== 'roundEnd' || !r) return { allowed: true, onBehalf: false, canReady: false, waiting: null, retryMs: null };
     const sinceEnd = now - (t.roundEndedAt ?? 0);
     const dealer = nextDealer(r);
     const loser = other(dealer);

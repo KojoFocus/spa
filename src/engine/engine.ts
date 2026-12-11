@@ -23,6 +23,12 @@ export interface MatchOptions {
   starter?: Seat;
   /** Preset order for the first deck (tests and scripted tutorials). Must be a permutation of the 35-card deck. */
   deck?: CardId[];
+  /**
+   * How round 1 begins. `dealer`: the match waits in the `deal` phase until the first dealer shuffles and deals
+   * (`next` with `shuffle`). `dealt` (default, for tests and matches saved before this option): round 1 is shuffled
+   * and dealt at once.
+   */
+  opening?: 'dealt' | 'dealer';
 }
 
 const emptyStats = (): SeatStats => ({
@@ -40,7 +46,7 @@ const emptyStats = (): SeatStats => ({
   sevensWon: 0,
 });
 
-/** Creates a match, shuffles and deals round 1. */
+/** Creates a match. Round 1 is shuffled and dealt at once, or waits for the first dealer (`opening: 'dealer'`). */
 export function createMatch(opts: MatchOptions): ApplyResult {
   const seed = toSeed(opts.seed);
   const s: MatchState = {
@@ -72,15 +78,23 @@ export function createMatch(opts: MatchOptions): ApplyResult {
   };
   const events: GameEvent[] = [];
   s.starter = opts.starter ?? (nextFloat(s) < 0.5 ? 0 : 1);
-  doShuffle(s, events);
-  if (opts.deck) {
-    const canonical = fullDeck();
-    if (opts.deck.length !== canonical.length || new Set(opts.deck).size !== canonical.length || !opts.deck.every((c) => canonical.includes(c)))
-      throw new RuleError('badDeck', 'Preset deck must be a permutation of the 35-card deck.');
-    s.stock = opts.deck.slice();
+  if (opts.opening === 'dealer') {
+    // The first dealer shuffles before dealing. A preset deck stands in for an unshuffled stock (tests).
+    s.phase = 'deal';
+    if (opts.deck) s.stock = presetDeck(opts.deck);
+    return { state: s, events };
   }
+  doShuffle(s, events);
+  if (opts.deck) s.stock = presetDeck(opts.deck);
   dealRound(s, events);
   return { state: s, events };
+}
+
+function presetDeck(deck: CardId[]): CardId[] {
+  const canonical = fullDeck();
+  if (deck.length !== canonical.length || new Set(deck).size !== canonical.length || !deck.every((c) => canonical.includes(c)))
+    throw new RuleError('badDeck', 'Preset deck must be a permutation of the 35-card deck.');
+  return deck.slice();
 }
 
 /** Pure reducer: returns a new state. Throws RuleError when the action is not allowed. */
@@ -464,6 +478,11 @@ function requireDealer(s: MatchState, seat: Seat) {
 }
 
 function shuffleBetweenRounds(s: MatchState, seat: Seat, events: GameEvent[]) {
+  if (s.phase === 'deal') {
+    requireFirstDealer(s, seat);
+    doShuffle(s, events);
+    return;
+  }
   requireRoundEnd(s);
   if (s.lastResult?.decided) throw new RuleError('matchDecided', 'The match is decided.');
   requireDealer(s, seat);
@@ -475,7 +494,19 @@ export function needsShuffle(s: MatchState): boolean {
   return s.stock.length < s.rules.cardsPerRound;
 }
 
+/** Before round 1 (`opening: 'dealer'`), only the first dealer may shuffle and deal. */
+function requireFirstDealer(s: MatchState, seat: Seat) {
+  if (seat !== dealerOf(s)) throw new RuleError('notDealer', 'The dealer shuffles and deals the first round.');
+}
+
 function next(s: MatchState, seat: Seat, shuffle: boolean, events: GameEvent[]) {
+  if (s.phase === 'deal') {
+    requireFirstDealer(s, seat);
+    if (!shuffle && needsShuffle(s)) throw new RuleError('shuffleRequired', 'Shuffle the cards first.');
+    if (shuffle) doShuffle(s, events);
+    dealRound(s, events);
+    return;
+  }
   requireRoundEnd(s);
   const result = s.lastResult!;
   // Either player may close the review of a deciding round.

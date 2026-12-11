@@ -97,81 +97,87 @@ export function Lobby({ view, send }: { view: RoomView; send: Send }) {
         : `${s.entrants === 'team' ? `Teams of ${s.teamSize}` : 'Players'} · up to ${s.capacity} · first to ${s.target}`;
 
   return (
-    <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col px-6 pb-6 safe-top">
+    <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col px-6 pb-6 safe-top wide:max-w-5xl wide:px-10">
       <BackButton onClick={() => navigate('/')} label="Home" />
-      <h1 className="mt-3 font-display text-3xl">{view.kind === 'tournament' ? s.name : KIND_TITLE[view.kind]}</h1>
-      <p className="mt-1 text-sm text-mist">{subtitle}</p>
-      <div className="mt-6">
-        <InviteBar code={view.code} />
-      </div>
-
-      <section className="mt-6 flex-1">
-        <div className="flex items-baseline justify-between">
-          <h2 className="label">Players</h2>
-          <span className="text-xs text-mist tabular">
-            {view.members.length}/{view.capacity}
-          </span>
+      <div className="flex flex-1 flex-col wide:grid wide:grid-cols-2 wide:content-center wide:gap-x-14 wide:pb-4">
+        <div>
+          <h1 className="mt-3 font-display text-3xl wide:mt-0 wide:text-4xl">{view.kind === 'tournament' ? s.name : KIND_TITLE[view.kind]}</h1>
+          <p className="mt-1 text-sm text-mist">{subtitle}</p>
+          <div className="mt-6 short:mt-4">
+            <InviteBar code={view.code} />
+          </div>
         </div>
-        {view.kind === 'team' ? (
-          <div className="mt-2 grid grid-cols-2 gap-3">
-            {(['A', 'B'] as const).map((side) => (
-              <div key={side} className="surface rounded-2xl px-3 py-2">
-                <p className="label py-1">Team {side}</p>
-                <ul>
-                  {view.members
-                    .filter((m) => m.team === side)
-                    .map((m) => (
-                      <Person
-                        key={m.userId}
-                        m={m}
-                        me={view.me}
-                        host={m.isHost}
-                        action={
-                          (m.userId === view.me || isHost) && (
-                            <button
-                              className="btn btn-quiet btn-sm px-2"
-                              aria-label={`Move ${m.name} to Team ${side === 'A' ? 'B' : 'A'}`}
-                              onClick={() => void send('room:team', { userId: m.userId, team: side === 'A' ? 'B' : 'A' }).catch(() => undefined)}
-                            >
-                              ⇄
-                            </button>
-                          )
-                        }
-                      />
+
+        <div className="flex flex-1 flex-col">
+          <section className="mt-6 flex-1 wide:mt-0 wide:flex-none">
+            <div className="flex items-baseline justify-between">
+              <h2 className="label">Players</h2>
+              <span className="text-xs text-mist tabular">
+                {view.members.length}/{view.capacity}
+              </span>
+            </div>
+            {view.kind === 'team' ? (
+              <div className="mt-2 grid grid-cols-2 gap-3">
+                {(['A', 'B'] as const).map((side) => (
+                  <div key={side} className="surface rounded-2xl px-3 py-2">
+                    <p className="label py-1">Team {side}</p>
+                    <ul>
+                      {view.members
+                        .filter((m) => m.team === side)
+                        .map((m) => (
+                          <Person
+                            key={m.userId}
+                            m={m}
+                            me={view.me}
+                            host={m.isHost}
+                            action={
+                              (m.userId === view.me || isHost) && (
+                                <button
+                                  className="btn btn-quiet btn-sm px-2"
+                                  aria-label={`Move ${m.name} to Team ${side === 'A' ? 'B' : 'A'}`}
+                                  onClick={() => void send('room:team', { userId: m.userId, team: side === 'A' ? 'B' : 'A' }).catch(() => undefined)}
+                                >
+                                  ⇄
+                                </button>
+                              )
+                            }
+                          />
+                        ))}
+                    </ul>
+                    {Array.from({ length: Math.max(0, s.teamSize - view.members.filter((m) => m.team === side).length) }, (_, i) => (
+                      <p key={i} className="flex min-h-12 items-center text-sm text-mist/60">
+                        Open seat
+                      </p>
                     ))}
-                </ul>
-                {Array.from({ length: Math.max(0, s.teamSize - view.members.filter((m) => m.team === side).length) }, (_, i) => (
-                  <p key={i} className="flex min-h-12 items-center text-sm text-mist/60">
-                    Open seat
-                  </p>
+                  </div>
                 ))}
               </div>
-            ))}
-          </div>
-        ) : view.kind === 'tournament' && s.entrants === 'team' ? (
-          <TeamEntries view={view} send={send} kick={kick} />
-        ) : (
-          <ul className="mt-2">
-            {view.members.map((m) => (
-              <Person key={m.userId} m={m} me={view.me} host={m.isHost} action={kick(m.userId)} />
-            ))}
-            {view.kind === 'match' && view.members.length < 2 && <li className="flex min-h-12 items-center text-sm text-mist/60">Waiting for your opponent…</li>}
-          </ul>
-        )}
-      </section>
+            ) : view.kind === 'tournament' && s.entrants === 'team' ? (
+              <TeamEntries view={view} send={send} kick={kick} />
+            ) : (
+              <ul className="mt-2">
+                {view.members.map((m) => (
+                  <Person key={m.userId} m={m} me={view.me} host={m.isHost} action={kick(m.userId)} />
+                ))}
+                {view.kind === 'match' && view.members.length < 2 && <li className="flex min-h-12 items-center text-sm text-mist/60">Waiting for your opponent…</li>}
+              </ul>
+            )}
+          </section>
 
-      <div className="mt-6 grid gap-2">
-        {isHost ? (
-          <button className="btn btn-primary w-full" disabled={!view.canStart || busy} onClick={start}>
-            {busy ? <Spinner /> : view.kind === 'tournament' ? 'Start tournament' : 'Start match'}
-          </button>
-        ) : (
-          <p className="text-center text-sm text-mist">Waiting for the host to start…</p>
-        )}
-        {view.startHint && isHost && <p className="text-center text-xs text-mist">{view.startHint}</p>}
-        <button className="btn btn-quiet" onClick={leave}>
-          Leave
-        </button>
+          <div className="mt-6 grid gap-2">
+            {isHost ? (
+              <button className="btn btn-primary w-full" disabled={!view.canStart || busy} onClick={start}>
+                {busy ? <Spinner /> : view.kind === 'tournament' ? 'Start tournament' : 'Start match'}
+              </button>
+            ) : (
+              <p className="text-center text-sm text-mist">Waiting for the host to start…</p>
+            )}
+            {view.startHint && isHost && <p className="text-center text-xs text-mist">{view.startHint}</p>}
+            <button className="btn btn-quiet" onClick={leave}>
+              Leave
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { MotionConfig } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import { useEffect } from 'react';
 import { usePrefs } from './lib/prefs';
 import { navigate, useLocation } from './lib/router';
@@ -43,7 +43,14 @@ export function App() {
     default:
       screen = <NotFound />;
   }
-  return <MotionConfig reducedMotion={motionMode}>{screen}</MotionConfig>;
+  // A quick fade between screens. Opacity only, so fixed overlays inside keep their position.
+  return (
+    <MotionConfig reducedMotion={motionMode}>
+      <motion.div key={segments[0] ?? 'home'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.22, ease: 'easeOut' }}>
+        {screen}
+      </motion.div>
+    </MotionConfig>
+  );
 }
 
 function NotFound() {

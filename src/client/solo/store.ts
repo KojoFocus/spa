@@ -15,6 +15,13 @@ export interface SoloSave {
   names: [string, string];
   startedAt: number;
   finishedAt?: number;
+  /** `dealer`: the match opened with the first dealer shuffling and dealing. Older saves were dealt at once. */
+  opening?: 'dealer';
+}
+
+/** Options that rebuild this match with `replay`. */
+export function soloOptions(s: SoloSave) {
+  return { target: s.target, seed: s.seed, opening: s.opening ?? 'dealt' } as const;
 }
 
 const CURRENT = 'spa.solo.current';
@@ -45,6 +52,7 @@ export function newSoloSave(target: number, difficulty: Difficulty, myName: stri
     memory: newBotMemory(),
     names: [myName || 'You', BOT_NAMES[difficulty]],
     startedAt: Date.now(),
+    opening: 'dealer',
   };
 }
 
@@ -97,6 +105,7 @@ export async function flushResults() {
             id: s.id,
             seed: s.seed,
             target: s.target,
+            opening: s.opening,
             difficulty: s.difficulty,
             actions: s.actions,
             opponentName: s.names[1],

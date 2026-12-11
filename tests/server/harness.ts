@@ -93,7 +93,7 @@ export async function playOut(code: string, players: Player[], opts: { maxSteps?
       const t = v.myTable;
       if (!t || t.view.phase === 'matchEnd') continue;
       let action: Record<string, unknown> | null = null;
-      if (t.view.phase === 'roundEnd') {
+      if (t.view.phase === 'roundEnd' || t.view.phase === 'deal') {
         if (t.canDeal) action = { type: 'next', shuffle: t.view.needsShuffle };
         else if (t.canReady) action = { type: 'ready' };
       } else {

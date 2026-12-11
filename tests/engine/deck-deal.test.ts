@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, beats, createMatch, dealerOf, fullDeck, nextDealer, rank, suit, SUITS, type Seat } from '../../src/engine';
+import { applyAction, beats, createMatch, dealerOf, fullDeck, nextDealer, rank, replay, suit, SUITS, viewFor, type Seat } from '../../src/engine';
 import { assertConservation, deckFor, nextRound, setup } from '../helpers';
 
 describe('deck', () => {
@@ -49,6 +49,66 @@ describe('dealing', () => {
       expect(s.turn).toBe(starter);
       expect(s.trick.leader).toBe(starter);
     }
+  });
+
+  describe('opening: the first dealer shuffles before round 1', () => {
+    it('waits in the deal phase with nothing dealt, and lets only the dealer shuffle and deal', () => {
+      const s = createMatch({ target: 10, seed: 7, opening: 'dealer' }).state;
+      const dealer = dealerOf(s);
+      expect(s.phase).toBe('deal');
+      expect(s.round).toBe(0);
+      expect(s.hands).toEqual([[], []]);
+      expect(s.stock).toEqual([]);
+      expect(viewFor(s, s.starter).needsShuffle).toBe(true);
+      expect(() => applyAction(s, { type: 'next', seat: s.starter, shuffle: true })).toThrow(expect.objectContaining({ code: 'notDealer' }));
+      expect(() => applyAction(s, { type: 'shuffle', seat: s.starter })).toThrow(expect.objectContaining({ code: 'notDealer' }));
+      expect(() => applyAction(s, { type: 'next', seat: dealer })).toThrow(expect.objectContaining({ code: 'shuffleRequired' }));
+      expect(() => applyAction(s, { type: 'play', seat: s.starter, card: '6H' })).toThrow();
+      const r = applyAction(s, { type: 'next', seat: dealer, shuffle: true });
+      expect(r.events.map((e) => e.type).slice(0, 2)).toEqual(['shuffled', 'dealt']);
+      expect(r.state.round).toBe(1);
+      expect(['play', 'exchange']).toContain(r.state.phase);
+      expect(r.state.hands.map((h) => h.length)).toEqual([5, 5]);
+      expect(r.state.stock).toHaveLength(25);
+      expect(r.state.turn).toBe(s.starter);
+      assertConservation(r.state);
+    });
+
+    it('is deterministic from the seed and the dealer\'s action, and replays', () => {
+      const opts = { target: 10, seed: 'abc', opening: 'dealer' as const };
+      const a = createMatch(opts).state;
+      const deal = { type: 'next' as const, seat: dealerOf(a), shuffle: true };
+      const b = applyAction(a, deal).state;
+      expect(applyAction(createMatch(opts).state, deal).state.hands).toEqual(b.hands);
+      expect(replay(opts, [deal]).hands).toEqual(b.hands);
+    });
+
+    it('lets the dealer shuffle more than once before dealing', () => {
+      const s = createMatch({ target: 10, seed: 3, opening: 'dealer' }).state;
+      const dealer = dealerOf(s);
+      const once = applyAction(s, { type: 'shuffle', seat: dealer });
+      expect(once.state.phase).toBe('deal');
+      expect(once.state.stock).toHaveLength(35);
+      const twice = applyAction(once.state, { type: 'shuffle', seat: dealer }).state;
+      const dealt = applyAction(twice, { type: 'next', seat: dealer }).state;
+      expect(dealt.round).toBe(1);
+      expect(dealt.hands.map((h) => h.length)).toEqual([5, 5]);
+    });
+
+    it('deals a preset deck in the usual order', () => {
+      const deck = fullDeck();
+      const s = createMatch({ target: 10, seed: 1, starter: 0, deck, opening: 'dealer' }).state;
+      const dealt = applyAction(s, { type: 'next', seat: 1 }).state;
+      expect(dealt.hands[0]).toEqual([deck[0], deck[1], deck[2], deck[6], deck[7]]);
+      expect(dealt.hands[1]).toEqual([deck[3], deck[4], deck[5], deck[8], deck[9]]);
+    });
+
+    it('allows resigning before the deal', () => {
+      const s = createMatch({ target: 10, seed: 2, opening: 'dealer' }).state;
+      const r = applyAction(s, { type: 'resign', seat: 0 }).state;
+      expect(r.phase).toBe('matchEnd');
+      expect(r.winner).toBe(1);
+    });
   });
 
   it('chooses the first dealer randomly', () => {

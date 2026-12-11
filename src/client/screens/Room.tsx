@@ -79,7 +79,7 @@ export function Room({ code }: { code: string }) {
 
   // Dealing permission can change when a grace period ends; re-check then.
   const table = view?.myTable;
-  const retryMs = table && !table.canDeal && table.view.phase === 'roundEnd' ? table.dealRetryMs : null;
+  const retryMs = table && !table.canDeal && (table.view.phase === 'roundEnd' || table.view.phase === 'deal') ? table.dealRetryMs : null;
   useEffect(() => {
     if (retryMs === null) return;
     const id = setTimeout(() => void resync().catch(() => undefined), Math.max(0, retryMs) + 300);
@@ -225,7 +225,7 @@ function RoomBody({ view, send }: { view: RoomView; send: Send }) {
           view.kind === 'team' ? (
             <TeamStrip view={view} onOpen={() => setOverview(true)} />
           ) : view.kind === 'tournament' ? (
-            <button className="mx-auto -mt-1 block text-[11px] text-gold" onClick={() => setOverview(true)}>
+            <button className="mx-auto block text-[11px] text-gold" onClick={() => setOverview(true)}>
               {view.settings.name} · bracket
             </button>
           ) : null

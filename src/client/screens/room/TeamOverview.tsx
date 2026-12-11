@@ -10,7 +10,7 @@ export function TeamStrip({ view, onOpen }: { view: RoomView; onOpen: () => void
   const s = team.standings;
   const metric = view.settings.format === 'wins' ? 'tables' : 'points';
   return (
-    <button className="mx-auto -mt-1 flex items-center gap-2 rounded-full px-3 py-0.5 text-[11px] text-mist" onClick={onOpen} aria-label="Team standings">
+    <button className="mx-auto flex items-center gap-2 rounded-full px-3 py-0.5 text-[11px] text-mist" onClick={onOpen} aria-label="Team standings">
       <span className={team.mySide === 'A' ? 'text-gold' : ''}>{team.names.A}</span>
       <span className="font-semibold text-cream tabular">
         {s.A[metric]}–{s.B[metric]}

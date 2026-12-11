@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotDecision, BotMemory } from '../../ai/bot';
-import { applyAction, needsShuffle, nextDealer, replay, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
+import { applyAction, dealerOf, needsShuffle, nextDealer, replay, RuleError, viewFor, type Action, type GameEvent, type MatchState } from '../../engine';
 import { Table, type ActionInput } from '../components/Table';
 import { Sheet, Toast, useToast } from '../components/ui';
 import { usePrefs } from '../lib/prefs';
 import { navigate } from '../lib/router';
 import { play } from '../lib/sound';
-import { LEVEL_LABEL, loadSolo, newSoloSave, queueResult, saveSolo, type SoloSave } from '../solo/store';
+import { LEVEL_LABEL, loadSolo, newSoloSave, queueResult, saveSolo, soloOptions, type SoloSave } from '../solo/store';
 
 const HUMAN = 0 as const;
 const BOT = 1 as const;
@@ -44,7 +44,7 @@ export function SoloGame() {
 
 function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: SoloSave) => void }) {
   const prefs = usePrefs();
-  const opts = useMemo(() => ({ target: initial.target, seed: initial.seed }), [initial.target, initial.seed]);
+  const opts = useMemo(() => soloOptions(initial), [initial]);
   const saveRef = useRef<SoloSave>(initial);
   const [state, setState] = useState<MatchState>(() => {
     try {
@@ -57,6 +57,8 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
   const [paused, setPaused] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [thinking, setThinking] = useState(false);
+  // True while the table shows a shuffle or deal: the computer waits for it, as a person would.
+  const [busy, setBusy] = useState(false);
   const toast = useToast();
   const workerRef = useRef<Worker | null>(null);
   const reqId = useRef(0);
@@ -100,7 +102,7 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
   // Ask the bot whether it wants to act after every change.
   useEffect(() => {
     const w = workerRef.current;
-    if (!w || paused || selecting || state.phase === 'matchEnd') return;
+    if (!w || paused || selecting || busy || state.phase === 'matchEnd') return;
     const id = ++reqId.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = performance.now();
@@ -132,7 +134,18 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
       w.removeEventListener('message', onMessage);
       if (timer) clearTimeout(timer);
     };
-  }, [state, paused, selecting, commit, events.list]);
+  }, [state, paused, selecting, busy, commit, events.list]);
+
+  // When the computer is the first dealer, it shuffles and deals round 1.
+  useEffect(() => {
+    if (state.phase !== 'deal' || dealerOf(state) !== BOT || paused) return;
+    const id = setTimeout(() => {
+      const action: Action = { type: 'next', seat: BOT, shuffle: true };
+      const r = applyAction(state, action);
+      commit(r.state, action, r.events);
+    }, 1100);
+    return () => clearTimeout(id);
+  }, [state, paused, commit]);
 
   const view = useMemo(() => viewFor(state, HUMAN), [state]);
   const names: [string, string] = [prefs.name || 'You', initial.names[1]];
@@ -140,6 +153,7 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
   // shuffling only when the stock is too low.
   const result = state.phase === 'roundEnd' ? state.lastResult : null;
   const botDeals = !!result && !result.decided && nextDealer(result) === BOT;
+  const botDealsFirst = state.phase === 'deal' && dealerOf(state) === BOT;
   const botDeal = () => {
     const action: Action = { type: 'next', seat: BOT, shuffle: needsShuffle(state) };
     const r = applyAction(state, action);
@@ -168,15 +182,16 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
         events={events}
         onAction={onAction}
         opponentThinking={thinking}
-        canDeal={!botDeals}
+        canDeal={!botDeals && !botDealsFirst}
         onReady={botDeals ? botDeal : undefined}
         readyLabel="Next round"
         onSelecting={setSelecting}
+        onBusy={setBusy}
         onMenu={() => setPaused(true)}
         onRematch={rematch}
         onHome={home}
         top={
-          <p className="-mt-1 text-center text-[11px] text-mist/70">
+          <p className="text-center text-[11px] text-mist/70">
             {LEVEL_LABEL[initial.difficulty]} · {initial.names[1]}
           </p>
         }

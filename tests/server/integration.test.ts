@@ -29,6 +29,18 @@ async function twoPlayers(target = 3) {
   return { a, b, code };
 }
 
+/** Round 1 waits for the randomly chosen dealer: they shuffle and deal. */
+async function firstDeal(code: string, players: Player[]) {
+  for (const p of players) {
+    const t = (await p.view(code)).myTable!;
+    if (t.view.phase === 'deal' && t.canDeal) {
+      await p.emit('game:act', { code, tableId: t.id, actionId: crypto.randomUUID(), action: { type: 'next', shuffle: true } });
+      return;
+    }
+  }
+  throw new Error('Nobody could deal');
+}
+
 /** For every simultaneous pair of views, A must never see B's hidden cards (and vice versa). */
 function hiddenCardCheck(views: Map<Player, RoomView>) {
   const list = [...views.entries()];
@@ -101,9 +113,72 @@ describe('private two-player match', () => {
     for (const p of [a, b, stranger]) p.disconnect();
   });
 
+  it('waits for the random first dealer to shuffle and deal', async () => {
+    const { a, b, code } = await twoPlayers(3);
+    await a.emit('room:start', { code });
+    const views = [(await a.view(code)).myTable!, (await b.view(code)).myTable!];
+    for (const t of views) {
+      expect(t.view.phase).toBe('deal');
+      expect(t.view.round).toBe(0);
+      expect(t.view.hand).toEqual([]);
+    }
+    const dealerIdx = views.findIndex((t) => t.seat !== t.view.starter);
+    const [dealer, waiter] = dealerIdx === 0 ? [a, b] : [b, a];
+    const dv = views[dealerIdx];
+    const wv = views[1 - dealerIdx];
+    expect(dv).toMatchObject({ canDeal: true, dealWaitingText: null });
+    expect(wv).toMatchObject({ canDeal: false });
+    expect(wv.dealWaitingText).toMatch(/shuffles first/);
+    expect(wv.dealRetryMs).toBeGreaterThan(0);
+    const act = (p: Player, action: Record<string, unknown>) => p.emit('game:act', { code, tableId: dv.id, actionId: crypto.randomUUID(), action });
+    await expect(act(waiter, { type: 'next', shuffle: true })).rejects.toThrow(/shuffles first/);
+    await expect(act(dealer, { type: 'next' })).rejects.toThrow(/shuffle/i);
+    // The dealer may shuffle as often as they like, then deals.
+    await act(dealer, { type: 'shuffle' });
+    await act(dealer, { type: 'next', shuffle: true });
+    const after = (await waiter.view(code)).myTable!;
+    expect(after.view.round).toBe(1);
+    expect(after.view.hand).toHaveLength(5);
+    expect(after.view.shuffles).toBe(2);
+    // The player who did not deal leads round 1.
+    expect(after.view.starter).toBe(after.seat);
+    a.disconnect();
+    b.disconnect();
+  });
+
+  it('lets the other player deal round 1 for an idle dealer after the grace period', async () => {
+    const quick = await testServer({ database: srv.database, dealGraceMs: 50 });
+    try {
+      const a = new Player(quick.base, 'Abena');
+      const b = new Player(quick.base, 'Yaw');
+      await a.guest();
+      await b.guest();
+      const code = (await a.api<{ code: string }>('/rooms', { kind: 'match', target: 3 })).data.code;
+      await b.api(`/rooms/${code}/join`, { name: 'Yaw' });
+      await a.connect();
+      await b.connect();
+      await a.emit('room:start', { code });
+      await new Promise((r) => setTimeout(r, 80));
+      const ta = (await a.view(code)).myTable!;
+      const waiter = ta.seat === ta.view.starter ? a : b;
+      const wt = (await waiter.view(code)).myTable!;
+      expect(wt.canDeal).toBe(true);
+      await waiter.emit('game:act', { code, tableId: wt.id, actionId: crypto.randomUUID(), action: { type: 'next', shuffle: true } });
+      const after = (await waiter.view(code)).myTable!;
+      expect(after.view.round).toBe(1);
+      // Recorded as the dealer's own deal: the waiting player still leads.
+      expect(after.view.starter).toBe(after.seat);
+      a.disconnect();
+      b.disconnect();
+    } finally {
+      await quick.close();
+    }
+  });
+
   it('plays a full match in real time with hidden cards, validation, idempotency and a single record', async () => {
     const { a, b, code } = await twoPlayers(3);
     await a.emit('room:start', { code });
+    await firstDeal(code, [a, b]);
     const va = await a.view(code);
     const vb = await b.view(code);
     expect(va.status).toBe('playing');
@@ -163,6 +238,7 @@ describe('private two-player match', () => {
   it('lets the round winner deal once the loser has reviewed the round', async () => {
     const { a, b, code } = await twoPlayers(50);
     await a.emit('room:start', { code });
+    await firstDeal(code, [a, b]);
     // Play until the first round ends.
     for (let i = 0; i < 400; i++) {
       const views = [await a.view(code), await b.view(code)];
@@ -281,6 +357,7 @@ describe('several server instances', () => {
       await a.emit('room:start', { code });
       const vb = await started;
       expect(vb.rev).toBeGreaterThan(va.rev);
+      await firstDeal(code, [a, b]);
       // The same action delivered to both instances at once is applied once.
       const a2 = new Player(other.base, 'Esi');
       a2.cookie = a.cookie;
@@ -324,9 +401,14 @@ describe('several server instances', () => {
 });
 
 describe('solo results', () => {
-  function soloLog(seed: number, target: number) {
-    let s = createMatch({ target, seed }).state;
+  function soloLog(seed: number, target: number, opening: 'dealt' | 'dealer' = 'dealt') {
+    let s = createMatch({ target, seed, opening }).state;
     const actions: Action[] = [];
+    if (s.phase === 'deal') {
+      const a: Action = { type: 'next', seat: (1 - s.starter) as Seat, shuffle: true };
+      s = applyAction(s, a).state;
+      actions.push(a);
+    }
     const mem = [newBotMemory(), newBotMemory()];
     while (s.phase !== 'matchEnd') {
       let acted = false;
@@ -370,6 +452,16 @@ describe('solo results', () => {
     const text = await csv.text();
     expect(text.split('\n')[0]).toMatch(/^date,mode,difficulty,opponent,result/);
     expect(text).toContain('computer,expert,Yaa');
+  });
+
+  it('verifies a match that opened with the dealer shuffling', async () => {
+    const p = new Player(srv.base, 'Solo');
+    await p.guest();
+    const { actions } = soloLog(7, 3, 'dealer');
+    const body = { id: crypto.randomUUID(), seed: 7, target: 3, difficulty: 'beginner', opening: 'dealer', actions, opponentName: 'Yaa', startedAt: Date.now() - 60_000, finishedAt: Date.now() };
+    // Replayed with the wrong opening, the log does not fit.
+    expect((await p.api('/solo/results', { ...body, opening: undefined })).status).toBe(422);
+    expect((await p.api('/solo/results', body)).status).toBe(201);
   });
 });
 

@@ -1,5 +1,6 @@
 import { AnimatePresence, LayoutGroup, motion, type PanInfo } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { cardLabel, sortHand, suit, SUIT_SYMBOL, type CardId } from '../../engine/cards';
 import { validDryOrder } from '../../engine/scoring';
 import { other, type Action, type GameEvent, type RoundResult, type Seat, type TrickRecord } from '../../engine/types';
@@ -30,6 +31,8 @@ export interface TableProps {
   readyLabel?: string;
   /** Tells a solo controller that the player is mid-selection, so the bot should wait. */
   onSelecting?: (selecting: boolean) => void;
+  /** Tells a solo controller that a shuffle or deal is on screen, so the bot should wait. */
+  onBusy?: (busy: boolean) => void;
   onMenu: () => void;
   onRematch?: () => void;
   rematchLabel?: string;
@@ -39,6 +42,51 @@ export interface TableProps {
 }
 
 const SUIT_WORD: Record<string, string> = { S: 'spades', H: 'hearts', C: 'clubs', D: 'diamonds' };
+
+// Shuffle and deal timings, in ms from the moment the events arrive.
+const LEAD = 320; // the deck moves to the middle of the table
+const RIFFLE = 1250;
+const STEP = 130; // between dealt cards
+const PACKET = 150; // extra pause between the 3-3-2-2 packets
+const FLIGHT = 420;
+const DECK_SIZE = 35;
+
+interface DealPlan {
+  shuffle: boolean;
+  dealer: Seat;
+  riffleAt: number;
+  /** Dealt cards in dealing order: who receives each, when it leaves the deck and when it lands. */
+  cards: { seat: Seat; leave: number; land: number }[];
+  end: number;
+}
+
+/** Plans the shuffle and deal that `events` describe, in the real dealing order: 3 to the opponent, 3 to the dealer, 2, 2. */
+function planDeal(events: GameEvent[], fallbackDealer: Seat, reduced: boolean): DealPlan | null {
+  const shuffle = events.some((e) => e.type === 'shuffled');
+  const dealt = events.find((e): e is Extract<GameEvent, { type: 'dealt' }> => e.type === 'dealt');
+  if (!shuffle && !dealt) return null;
+  const dealer = dealt?.dealer ?? fallbackDealer;
+  if (reduced) return { shuffle, dealer, riffleAt: 0, cards: [], end: 0 };
+  const riffleAt = LEAD;
+  let t = LEAD + (shuffle ? RIFFLE : 0);
+  const cards: DealPlan['cards'] = [];
+  if (dealt) {
+    for (const [seat, n] of [
+      [dealt.starter, 3],
+      [dealt.dealer, 3],
+      [dealt.starter, 2],
+      [dealt.dealer, 2],
+    ] as const) {
+      for (let i = 0; i < n; i++) {
+        cards.push({ seat, leave: t, land: t + FLIGHT });
+        t += STEP;
+      }
+      t += PACKET;
+    }
+  }
+  const end = cards.length ? cards[cards.length - 1].land + 180 : t + 120;
+  return { shuffle, dealer, riffleAt, cards, end };
+}
 
 export function Table(props: TableProps) {
   const { view: v, names } = props;
@@ -54,8 +102,45 @@ export function Table(props: TableProps) {
   const tableRef = useRef<HTMLDivElement>(null);
   const oppHandRef = useRef<HTMLDivElement>(null);
   const oppSlotRef = useRef<HTMLDivElement>(null);
+  const handRef = useRef<HTMLDivElement>(null);
+  const deckAnchorRef = useRef<HTMLDivElement>(null);
   const seen = useRef({ seq: props.events?.seq ?? -1 });
+  const firstSeq = useRef(props.events?.seq ?? -1);
   const reduced = reducedMotion();
+  // Layout ids are per round, so a card never flies in from where it lay in an earlier round.
+  const lid = (c: CardId) => `${v.round}:${c}`;
+
+  // Shuffle and deal on screen. Derived during render, so dealt cards never flash before they arrive.
+  const evSeq = props.events?.seq ?? -1;
+  const plan = useMemo(
+    () => (evSeq !== firstSeq.current && props.events ? planDeal(props.events.list, other(v.starter), reduced) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [evSeq, reduced],
+  );
+  const [clock, setClock] = useState<{ seq: number; t0: number; now: number } | null>(null);
+  useEffect(() => {
+    if (!plan || plan.end <= 0) return;
+    const t0 = performance.now();
+    setClock({ seq: evSeq, t0, now: t0 });
+    const marks = new Set([plan.riffleAt, plan.riffleAt + RIFFLE, plan.end, ...plan.cards.flatMap((c) => [c.leave, c.land])]);
+    const ids = [...marks].map((ms) =>
+      setTimeout(() => setClock((c) => (c && c.seq === evSeq ? { ...c, now: performance.now() } : c)), ms + 4),
+    );
+    return () => ids.forEach(clearTimeout);
+  }, [plan, evSeq]);
+  const elapsed = clock && clock.seq === evSeq ? clock.now - clock.t0 : 0;
+  const dealing = !!plan && elapsed < plan.end;
+  const riffling = dealing && plan.shuffle && elapsed >= plan.riffleAt && elapsed < plan.riffleAt + RIFFLE;
+  const dealtSoFar = dealing ? plan.cards.filter((c) => elapsed >= c.leave).length : 0;
+  const myLands = useMemo(() => (plan ? plan.cards.filter((c) => c.seat === me).map((c) => c.land) : []), [plan, me]);
+  const oppLands = useMemo(() => (plan ? plan.cards.filter((c) => c.seat !== me).map((c) => c.land) : []), [plan, me]);
+  const deckCentred = v.phase === 'deal' || dealing;
+  const deckCount =
+    v.phase === 'deal' && v.round === 0 && !dealing ? DECK_SIZE : v.stockCount + (dealing ? plan.cards.length - dealtSoFar : 0);
+  useEffect(() => {
+    props.onBusy?.(dealing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dealing]);
 
   // Hold a just-completed trick in the centre briefly before it slides to the side pile.
   // Derived during render so the round summary never flashes before the last trick is shown.
@@ -96,15 +181,24 @@ export function Table(props: TableProps) {
     const ev = props.events;
     if (!ev || ev.seq === seen.current.seq) return;
     seen.current.seq = ev.seq;
+    // The last card of a round is brought down hard.
+    const last = ev.list.some((e) => e.type === 'roundEnded');
     for (const e of ev.list) {
-      if (e.type === 'cardPlayed') playSound(e.seat === me ? 'place' : 'flip');
-      else if (e.type === 'dealt') playSound('deal');
+      // Sounds land with the card: mine slides from the hand, the opponent's flies over the table.
+      if (e.type === 'cardPlayed') playSound(last ? 'slam' : 'slap', reduced ? 0 : e.seat === me ? 0.14 : 0.3);
+      else if (e.type === 'trickWon') playSound('sweep', reduced ? 0.25 : 1.0);
       else if (e.type === 'dryDeclared') playSound('dry');
+      else if (e.type === 'exchanged') playSound('deal', 0.1);
       else if (e.type === 'ogbanClaimed') {
         playSound('ogban');
         vibrate(60);
-      } else if (e.type === 'roundEnded' && e.result.kind === 'tricks') setTimeout(() => playSound(e.result.winner === me ? 'win' : 'lose'), reduced ? 0 : 900);
+      }
     }
+    const p = planDeal(ev.list, other(v.starter), reduced);
+    if (p?.shuffle) playSound('riffle', (p.riffleAt + 275) / 1000);
+    if (p && !p.cards.length && ev.list.some((e) => e.type === 'dealt')) playSound('deal', 0.05);
+    for (const c of p?.cards ?? []) playSound('deal', (c.leave + 40) / 1000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.events, me, reduced]);
 
   const act = useCallback(
@@ -115,7 +209,8 @@ export function Table(props: TableProps) {
     [props],
   );
 
-  const myTurn = v.phase === 'play' && v.turn === me;
+  // Nobody plays while the cards are still being dealt.
+  const myTurn = v.phase === 'play' && v.turn === me && !dealing;
   const led = v.trick.leader !== me ? v.trick.cards[v.trick.leader] : null;
   const dried = (v.myDry ?? []).filter((c) => v.hand.includes(c));
   const handCards = useMemo(() => sortHand(v.hand.filter((c) => !dried.includes(c))), [v.hand, dried]);
@@ -180,7 +275,17 @@ export function Table(props: TableProps) {
   const oppDryRemaining = v.opponentDry ? (v.opponentDry.exposed ? 1 : 0) + v.opponentDry.hidden : 0;
   const oppHandBacks = Math.max(0, v.handCounts[opp] - oppDryRemaining);
 
+  const firstDealer = other(v.starter);
   const status = (() => {
+    if (dealing) {
+      const who = plan.dealer === me ? 'You' : names[1];
+      if (plan.shuffle && elapsed < plan.riffleAt + RIFFLE) return plan.dealer === me ? 'You shuffle' : `${who} shuffles`;
+      return plan.cards.length ? (plan.dealer === me ? 'You deal' : `${who} deals`) : '';
+    }
+    if (v.phase === 'deal') {
+      if (firstDealer === me) return 'You deal first';
+      return props.canDeal ? `${names[1]} has not dealt yet` : (props.dealWaitingText ?? `${names[1]} shuffles first…`);
+    }
     if (v.phase === 'exchange') {
       if (v.exchange.chooseFor) return `Choose two of ${names[1]}'s cards`;
       if (v.exchange.awaitingOpponent) return `${names[1]} is choosing two of your cards…`;
@@ -202,10 +307,14 @@ export function Table(props: TableProps) {
   const renderHandCard = (card: CardId, i: number, row: 'hand' | 'dry') => {
     const picked = picks.indexOf(card);
     const isRaised = raised === card;
+    // A gentle fan: cards turn about a point below the hand.
+    const fan = row === 'hand' ? (i - (handCards.length - 1) / 2) * 2.4 : 0;
+    // While dealing, each card waits face down in the deck until it lands, then turns over.
+    const unseen = dealing && row === 'hand' && elapsed < (myLands[i] ?? 0);
     return (
       <CardView
-        key={card}
-        layoutId={card}
+        key={lid(card)}
+        layoutId={lid(card)}
         card={card}
         size={row === 'dry' ? 'small' : 'normal'}
         data-hand-card
@@ -223,9 +332,22 @@ export function Table(props: TableProps) {
         onDragEnd={(_, info) => onCardDragEnd(card, info)}
         onTap={() => onCardTap(card)}
         onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => onCardKey(e, card)}
-        animate={{ y: isRaised || picked >= 0 ? -14 : 0 }}
-        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-        style={{ marginLeft: i === 0 ? 0 : row === 'hand' ? 'calc(var(--card-w) * -0.12)' : 4, touchAction: 'none', zIndex: i }}
+        initial={dealing ? { opacity: 0, rotateY: 90, rotate: fan } : { opacity: 0, y: -10, rotate: fan }}
+        animate={{ y: isRaised || picked >= 0 ? -14 : 0, rotate: fan, opacity: unseen ? 0 : 1, rotateY: unseen ? 90 : 0 }}
+        transition={{
+          type: 'spring',
+          stiffness: 520,
+          damping: 38,
+          opacity: { duration: dealing ? 0 : 0.2 },
+          rotateY: { duration: 0.2, ease: 'easeOut' },
+        }}
+        style={{
+          marginLeft: i === 0 ? 0 : row === 'hand' ? 'calc(var(--card-w) * -0.12)' : 4,
+          touchAction: 'none',
+          zIndex: i,
+          transformOrigin: '50% 150%',
+          transformPerspective: 700,
+        }}
         className="cursor-grab active:cursor-grabbing"
       />
     );
@@ -234,78 +356,83 @@ export function Table(props: TableProps) {
 
   return (
     <LayoutGroup>
-      <div className="mx-auto flex h-[100dvh] w-full max-w-md flex-col select-none safe-top">
-        {/* top bar */}
-        <div className="flex items-center justify-between px-3">
+      <div className="table-root select-none safe-top">
+        <header className="tb-head">
           <button className="btn btn-quiet btn-sm -ml-1 text-xl" aria-label="Match menu" onClick={props.onMenu}>
             ⋯
           </button>
-          <div className="label tabular">
-            Round {v.round} · First to {v.target}
+          <div className="flex min-w-0 flex-col items-center gap-0.5 text-center">
+            <div className="label tabular">
+              {v.round > 0 ? `Round ${v.round} · ` : ''}First to {v.target}
+            </div>
+            {props.top}
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-mist tabular" title="Cards left in the stock">
-            <span className="inline-block h-3.5 w-2.5 rounded-[2px] border border-white/40 bg-white/10" aria-hidden />
-            {v.stockCount}
-          </div>
-        </div>
-        {props.top}
+          <div aria-hidden />
+        </header>
 
         {/* opponent */}
-        <PlayerStrip name={names[1]} score={v.scores[opp]} active={v.phase === 'play' && v.turn === opp && !linger} away={props.opponentAway} align="top" />
-        <div className="flex min-h-[calc(var(--card-h)*0.72)] items-start justify-center gap-3 px-3">
-          <div ref={oppHandRef} className="flex items-start">
+        <section className="tb-opp">
+          <div className="tb-name">
+            <PlayerStrip name={names[1]} score={v.scores[opp]} active={v.phase === 'play' && v.turn === opp && !linger && !dealing} away={props.opponentAway} />
+          </div>
+          <div ref={oppHandRef} className="tb-cards">
             <AnimatePresence initial={false}>
               {Array.from({ length: oppHandBacks }, (_, i) => (
                 <CardView
-                  key={`ob${i}`}
+                  key={`ob${v.round}-${i}`}
+                  data-opp-back
                   card={null}
                   size="small"
                   layout
-                  initial={{ opacity: 0, y: -20 }}
-                  animate={{ opacity: 1, y: 0 }}
+                  initial={dealing ? { opacity: 0 } : { opacity: 0, y: -20 }}
+                  animate={{ opacity: dealing && elapsed < (oppLands[i] ?? 0) ? 0 : 1, y: 0 }}
+                  transition={{ opacity: { duration: dealing ? 0 : 0.25 } }}
                   exit={{ opacity: 0, transition: { duration: 0.1 } }}
                   style={{ marginLeft: i === 0 ? 0 : 'calc(var(--card-w) * -0.45)' }}
                 />
               ))}
             </AnimatePresence>
           </div>
-          {v.opponentDry && oppDryRemaining > 0 && (
-            <div className="flex flex-col items-center gap-1">
-              <span className="label text-gold">Dry</span>
-              <div className="flex">
-                {v.opponentDry.exposed && <CardView layoutId={v.opponentDry.exposed} card={v.opponentDry.exposed} size="small" />}
-                {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
-                  <CardView key={`od${i}`} card={null} size="small" style={{ marginLeft: 'calc(var(--card-w) * -0.5)' }} />
-                ))}
+          <div className="tb-dry">
+            {v.opponentDry && oppDryRemaining > 0 && (
+              <div className="flex flex-col items-center gap-1">
+                <span className="label text-gold">Dry</span>
+                <div className="flex">
+                  {v.opponentDry.exposed && <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} size="small" />}
+                  {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
+                    <CardView key={`od${i}`} card={null} size="small" style={{ marginLeft: 'calc(var(--card-w) * -0.5)' }} />
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        </section>
 
         {/* table */}
-        <div className="relative flex flex-1 items-center px-3">
-          <div
-            ref={tableRef}
-            className={`relative mx-auto flex h-full max-h-[300px] min-h-[200px] w-full items-center justify-center rounded-[28px] border transition-colors ${
-              dragEnabled ? 'border-gold/25' : 'border-white/6'
-            }`}
-            style={{ background: 'radial-gradient(ellipse at center, rgb(255 255 255 / 0.05), transparent 70%)' }}
-            aria-label="Table"
-          >
-            <div className="flex flex-col items-center gap-2 pr-14">
-              <div ref={oppSlotRef} className="grid place-items-center" style={{ width: 'var(--card-w)', height: 'var(--card-h)' }}>
+        <div className="tb-felt-wrap">
+          <div ref={tableRef} className="tb-felt" data-live={dragEnabled} aria-label="Table">
+            <div className={`tb-slots transition-opacity duration-300 ${deckCentred ? 'opacity-0' : 'opacity-100'}`}>
+              <div ref={oppSlotRef} className="tb-slot" style={{ zIndex: 1 }}>
                 {centre[opp] ? (
-                  <TableCard card={centre[opp]!} fromOpponent oppHandRef={oppHandRef} slotRef={oppSlotRef} reduced={reduced} />
+                  <TableCard card={centre[opp]!} layoutId={lid(centre[opp]!)} oppHandRef={oppHandRef} slotRef={oppSlotRef} reduced={reduced} />
                 ) : (
                   <Slot />
                 )}
               </div>
-              <div className="grid place-items-center" style={{ width: 'var(--card-w)', height: 'var(--card-h)' }}>
-                {centre[me] ? <CardView key={centre[me]!} layoutId={centre[me]!} card={centre[me]!} /> : <Slot glow={dragEnabled} />}
+              <div className="tb-slot" style={{ zIndex: 2 }}>
+                {centre[me] ? <CardView key={lid(centre[me]!)} layoutId={lid(centre[me]!)} card={centre[me]!} /> : <Slot glow={dragEnabled} />}
               </div>
             </div>
+            {/* the stock: beside the play, or in the middle while it is shuffled and dealt */}
+            <div className="tb-deck">{!deckCentred && deckCount > 0 && <DeckStack count={deckCount} />}</div>
+            {deckCentred && (
+              <div className="tb-deck-centre">
+                <div ref={deckAnchorRef} className="tb-deck-anchor" aria-hidden />
+                {riffling ? <Riffle key={`r${evSeq}`} /> : <DeckStack count={deckCount} />}
+              </div>
+            )}
             <div className={`transition-opacity duration-300 ${showSummary ? 'opacity-0' : 'opacity-100'}`}>
-              <PlayedPile tricks={pileTricks} me={me} earlier={v.earlierPlayed.length + v.hiddenDiscardCount} />
+              <PlayedPile tricks={pileTricks} me={me} earlier={v.earlierPlayed.length + v.hiddenDiscardCount} lid={lid} />
             </div>
             <AnimatePresence>
               {showSummary && (
@@ -327,69 +454,91 @@ export function Table(props: TableProps) {
         </div>
 
         {/* status */}
-        <div className="flex min-h-9 items-center justify-center px-4 text-center text-sm text-mist" role="status" aria-live="polite">
+        <div className="tb-status" role="status" aria-live="polite">
           <span className={dryError ? 'text-gold' : ''}>{status}</span>
         </div>
 
-        {/* my dry */}
-        {dried.length > 0 && (
-          <div className="flex items-center justify-center gap-2 pb-1">
-            <span className="label text-gold">Dry</span>
-            <div className="flex items-end">{dried.map((c, i) => renderHandCard(c, i, 'dry'))}</div>
-            {v.phase === 'play' && (
-              <button className="btn btn-quiet btn-sm" onClick={() => act({ type: 'withdrawDry' })}>
-                Withdraw
+        {/* me */}
+        <section className="tb-me">
+          {dried.length > 0 && (
+            <div className="tb-dry flex items-center gap-2">
+              <span className="label text-gold">Dry</span>
+              <div className="flex items-end">{dried.map((c, i) => renderHandCard(c, i, 'dry'))}</div>
+              {v.phase === 'play' && (
+                <button className="btn btn-quiet btn-sm" onClick={() => act({ type: 'withdrawDry' })}>
+                  Withdraw
+                </button>
+              )}
+            </div>
+          )}
+
+          <div ref={handRef} className="tb-hand" role="group" aria-label="Your hand">
+            {handCards.map((c, i) => renderHandCard(c, i, 'hand'))}
+          </div>
+
+          <div className="tb-name">
+            <PlayerStrip name={names[0]} score={v.scores[me]} active={myTurn && !linger && !dealing} />
+          </div>
+
+          {/* context actions */}
+          <div className="tb-actions">
+            {v.phase === 'deal' && !dealing && props.canDeal && (
+              <button className="btn btn-primary" onClick={() => act({ type: 'next', shuffle: true })} autoFocus>
+                Shuffle &amp; deal
+              </button>
+            )}
+            {!dealing && v.phase === 'exchange' && <ExchangeControls v={v} mode={mode} picks={picks} setMode={setMode} act={act} />}
+            {!dealing &&
+              v.phase === 'play' &&
+              (mode === 'dry' ? (
+                <>
+                  <button className="btn btn-quiet" onClick={() => setMode('idle')}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn btn-gold"
+                    disabled={!picks.length || !!dryError || !canDry}
+                    onClick={() => {
+                      act({ type: 'dry', cards: picks });
+                      setMode('idle');
+                    }}
+                  >
+                    Dry {picks.length > 0 ? picks.length : ''}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {canDry && (
+                    <button className="btn" onClick={() => setMode('dry')}>
+                      Dry
+                    </button>
+                  )}
+                  <button className="btn btn-quiet" onClick={() => setOgbanOpen(true)}>
+                    Ogban
+                  </button>
+                </>
+              ))}
+            {v.phase === 'roundEnd' && reviewOpen && (
+              <button className="btn btn-quiet" onClick={() => setOgbanOpen(true)}>
+                Ogban
               </button>
             )}
           </div>
-        )}
-
-        {/* my hand */}
-        <div className="flex min-h-[calc(var(--card-h)+18px)] items-end justify-center px-2 pt-3" role="group" aria-label="Your hand">
-          {handCards.map((c, i) => renderHandCard(c, i, 'hand'))}
-        </div>
-
-        <PlayerStrip name={names[0]} score={v.scores[me]} active={myTurn && !linger} align="bottom" />
-
-        {/* context actions */}
-        <div className="safe-bottom flex min-h-14 items-center justify-center gap-2 px-3 pt-1">
-          {v.phase === 'exchange' && <ExchangeControls v={v} mode={mode} picks={picks} setMode={setMode} act={act} />}
-          {v.phase === 'play' &&
-            (mode === 'dry' ? (
-              <>
-                <button className="btn btn-quiet" onClick={() => setMode('idle')}>
-                  Cancel
-                </button>
-                <button
-                  className="btn btn-gold"
-                  disabled={!picks.length || !!dryError || !canDry}
-                  onClick={() => {
-                    act({ type: 'dry', cards: picks });
-                    setMode('idle');
-                  }}
-                >
-                  Dry {picks.length > 0 ? picks.length : ''}
-                </button>
-              </>
-            ) : (
-              <>
-                {canDry && (
-                  <button className="btn" onClick={() => setMode('dry')}>
-                    Dry
-                  </button>
-                )}
-                <button className="btn btn-quiet" onClick={() => setOgbanOpen(true)}>
-                  Ogban
-                </button>
-              </>
-            ))}
-          {v.phase === 'roundEnd' && reviewOpen && (
-            <button className="btn btn-quiet" onClick={() => setOgbanOpen(true)}>
-              Ogban
-            </button>
-          )}
-        </div>
+        </section>
       </div>
+
+      {dealing && plan.cards.length > 0 && clock?.seq === evSeq && (
+        <DealFlights
+          key={evSeq}
+          plan={plan}
+          t0={clock.t0}
+          elapsed={elapsed}
+          me={me}
+          anchorRef={deckAnchorRef}
+          handRef={handRef}
+          oppRef={oppHandRef}
+        />
+      )}
 
       <Sheet open={ogbanOpen && ogbanAvailable} onClose={() => setOgbanOpen(false)} label="Claim Ogban">
         <h2 className="font-display text-2xl text-gold">Ogban</h2>
@@ -470,8 +619,8 @@ export function Table(props: TableProps) {
 function Slot({ glow }: { glow?: boolean }) {
   return (
     <div
-      className={`rounded-[10%] border border-dashed transition-colors ${glow ? 'border-gold/45' : 'border-white/15'}`}
-      style={{ width: 'var(--card-w)', height: 'var(--card-h)', borderRadius: 'calc(var(--card-w) * 0.1)' }}
+      className={`border border-dashed transition-colors ${glow ? 'border-gold/45 bg-gold/[0.03]' : 'border-white/15'}`}
+      style={{ width: 'var(--card-w)', height: 'calc(var(--card-w) * 1.42)', borderRadius: 'calc(var(--card-w) * 0.1)' }}
     />
   );
 }
@@ -479,14 +628,15 @@ function Slot({ glow }: { glow?: boolean }) {
 /** Opponent card: flies from their hand, flips and lands. */
 function TableCard({
   card,
+  layoutId,
   oppHandRef,
   slotRef,
   reduced,
 }: {
   card: CardId;
-  fromOpponent?: boolean;
-  oppHandRef: React.RefObject<HTMLDivElement | null>;
-  slotRef: React.RefObject<HTMLDivElement | null>;
+  layoutId: string;
+  oppHandRef: RefObject<HTMLDivElement | null>;
+  slotRef: RefObject<HTMLDivElement | null>;
   reduced: boolean;
 }) {
   const [from] = useState(() => {
@@ -497,8 +647,8 @@ function TableCard({
   });
   return (
     <CardView
-      key={card}
-      layoutId={card}
+      key={layoutId}
+      layoutId={layoutId}
       card={card}
       initial={from ? { x: from.x, y: from.y, rotateY: 180, scale: 0.7 } : false}
       animate={{ x: 0, y: 0, rotateY: 0, scale: 1 }}
@@ -508,34 +658,187 @@ function TableCard({
   );
 }
 
-function PlayedPile({ tricks, me, earlier }: { tricks: TrickRecord[]; me: Seat; earlier: number }) {
+function PlayedPile({ tricks, me, earlier, lid }: { tricks: TrickRecord[]; me: Seat; earlier: number; lid: (c: CardId) => string }) {
   const opp = other(me);
   return (
-    <div className="absolute top-3 right-3 bottom-3 flex w-[68px] flex-col items-center justify-center gap-1" aria-label="Played cards">
+    <div className="tb-pile" aria-label="Played cards">
       {earlier > 0 && (
-        <div className="relative mb-1" title={`${earlier} cards from earlier rounds`}>
+        <div className="relative m-1" title={`${earlier} cards from earlier rounds`}>
           <CardView card={null} size="mini" />
-          <CardView card={null} size="mini" className="absolute top-0.5 left-0.5" />
+          <CardView card={null} size="mini" style={{ position: 'absolute', top: 2, left: 2 }} />
           <span className="absolute -right-2 -bottom-2 rounded-full bg-felt-deep px-1.5 text-[10px] text-mist tabular">{earlier}</span>
         </div>
       )}
       {tricks.map((t, i) => (
-        <div key={i} className="flex gap-0.5" aria-label={`Trick ${i + 1}: ${cardLabel(t.cards[me])} and ${cardLabel(t.cards[opp])}`}>
-          <CardView layoutId={t.cards[opp]} card={t.cards[opp]} size="mini" className={t.winner === opp ? '' : 'opacity-70'} />
-          <CardView layoutId={t.cards[me]} card={t.cards[me]} size="mini" className={t.winner === me ? '' : 'opacity-70'} />
+        <div key={i} className="tb-trick" aria-label={`Trick ${i + 1}: ${cardLabel(t.cards[me])} and ${cardLabel(t.cards[opp])}`}>
+          <CardView layoutId={lid(t.cards[opp])} card={t.cards[opp]} size="mini" className={t.winner === opp ? '' : 'opacity-70'} />
+          <CardView layoutId={lid(t.cards[me])} card={t.cards[me]} size="mini" className={t.winner === me ? '' : 'opacity-70'} />
         </div>
       ))}
     </div>
   );
 }
 
-function PlayerStrip({ name, score, active, away, align }: { name: string; score: number; active: boolean; away?: boolean; align: 'top' | 'bottom' }) {
+/** The stock: a squared deck whose thickness follows the number of cards, with the count beneath. */
+function DeckStack({ count }: { count: number }) {
+  const layers = Math.max(1, Math.min(5, Math.ceil(count / 8)));
   return (
-    <div className={`flex items-center justify-center gap-2 px-4 ${align === 'top' ? 'pt-2 pb-1.5' : 'pt-1 pb-0'}`}>
-      <span className={`inline-block ${active ? 'turn-dot' : 'h-[7px] w-[7px]'}`} aria-hidden />
-      <span className={`max-w-[50%] truncate text-sm ${active ? 'text-cream' : 'text-mist'}`}>{name}</span>
-      {away && <span className="text-xs text-gold">· away</span>}
-      <motion.span key={score} className="text-lg font-semibold tabular" initial={{ scale: 1.35, color: '#e8c279' }} animate={{ scale: 1, color: '#f5f0e5' }}>
+    <motion.div layoutId="deck" className="tb-deck-stack" role="img" aria-label={`Stock: ${count} cards`} transition={{ duration: 0.32, ease: [0.3, 0.7, 0.3, 1] }}>
+      {Array.from({ length: layers }, (_, i) => (
+        <CardView key={i} card={null} style={{ position: 'absolute', left: -i * 1.2, top: -i * 1.2 }} />
+      ))}
+      <span className="tb-deck-count tabular">{count}</span>
+    </motion.div>
+  );
+}
+
+/**
+ * A riffle shuffle: the deck is cut into two halves, the halves are riffled together card by card, bent into a bridge
+ * and squared. Lasts RIFFLE ms.
+ */
+function Riffle() {
+  const d = RIFFLE / 1000;
+  const n = 16;
+  const half = (side: 1 | -1) => (
+    <motion.div
+      className="absolute inset-0"
+      initial={{ x: '0%', rotate: 0, opacity: 1 }}
+      animate={{ x: ['0%', `${side * 64}%`, `${side * 64}%`, `${side * 30}%`], rotate: [0, side * 7, side * 7, side * 3], opacity: [1, 1, 1, 0] }}
+      transition={{ duration: 0.74 * d, times: [0, 0.3, 0.9, 1], ease: 'easeInOut' }}
+    >
+      {[0, 1, 2].map((i) => (
+        <CardView key={i} card={null} style={{ position: 'absolute', left: -i * 1.2, top: -i * 1.2 }} />
+      ))}
+    </motion.div>
+  );
+  return (
+    <div className="tb-deck-stack" role="img" aria-label="Shuffling">
+      {half(-1)}
+      {half(1)}
+      <motion.div
+        className="absolute inset-0"
+        style={{ transformOrigin: '50% 100%' }}
+        animate={{ scaleY: [1, 1, 0.93, 1, 1], y: [0, 0, -4, 0, 0], x: [0, 0, 0, -2, 0] }}
+        transition={{ duration: d, times: [0, 0.74, 0.82, 0.92, 1] }}
+      >
+        {Array.from({ length: n }, (_, i) => {
+          const side = i % 2 ? 1 : -1;
+          const delay = 0.24 * d + (i / n) * 0.48 * d;
+          return (
+            <motion.div
+              key={i}
+              className="absolute inset-0"
+              initial={{ x: `${side * 64}%`, y: -6, rotate: side * 7, opacity: 0 }}
+              animate={{ x: `${((i * 7) % 5) - 2}%`, y: -i * 0.3, rotate: (((i * 5) % 5) - 2) * 0.6, opacity: 1 }}
+              transition={{ delay, duration: 0.12, ease: 'easeOut', opacity: { delay, duration: 0.01 } }}
+            >
+              <CardView card={null} />
+            </motion.div>
+          );
+        })}
+      </motion.div>
+    </div>
+  );
+}
+
+/**
+ * The dealt cards in flight, from the deck to each player's hand, in dealing order. The real cards stay hidden until
+ * theirs lands; the player's own cards arrive edge-on and turn over in the hand.
+ */
+function DealFlights({
+  plan,
+  t0,
+  elapsed,
+  me,
+  anchorRef,
+  handRef,
+  oppRef,
+}: {
+  plan: DealPlan;
+  t0: number;
+  elapsed: number;
+  me: Seat;
+  anchorRef: RefObject<HTMLDivElement | null>;
+  handRef: RefObject<HTMLDivElement | null>;
+  oppRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [geo, setGeo] = useState<{
+    from: { left: number; top: number; width: number };
+    start: number;
+    to: ({ x: number; y: number; scale: number; rotate: number } | null)[];
+  } | null>(null);
+  useLayoutEffect(() => {
+    const a = anchorRef.current?.getBoundingClientRect();
+    if (!a || !a.width) return;
+    const mine = Array.from(handRef.current?.querySelectorAll<HTMLElement>('[data-hand-card]') ?? []);
+    const theirs = Array.from(oppRef.current?.querySelectorAll<HTMLElement>('[data-opp-back]') ?? []);
+    let mi = 0;
+    let oi = 0;
+    const to = plan.cards.map((c) => {
+      const mineCard = c.seat === me;
+      const idx = mineCard ? mi++ : oi++;
+      const el = mineCard ? mine[idx] : theirs[idx];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        x: r.left + r.width / 2 - (a.left + a.width / 2),
+        y: r.top + r.height / 2 - (a.top + a.height / 2),
+        scale: el.offsetWidth / a.width,
+        rotate: mineCard ? (idx - (mine.length - 1) / 2) * 2.4 : 0,
+      };
+    });
+    setGeo({ from: { left: a.left, top: a.top, width: a.width }, start: performance.now() - t0, to });
+    // Measured once, when the deal begins.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!geo) return null;
+  const dur = FLIGHT / 1000;
+  return createPortal(
+    <div className="pointer-events-none fixed inset-0 z-30" aria-hidden>
+      {plan.cards.map((c, i) => {
+        const to = geo.to[i];
+        if (!to || elapsed >= c.land) return null;
+        const delay = Math.max(0, (c.leave - geo.start) / 1000);
+        const spin = (i % 2 ? 1 : -1) * (5 + ((i * 3) % 5));
+        return (
+          <CardView
+            key={i}
+            card={null}
+            style={{ position: 'absolute', left: geo.from.left, top: geo.from.top, ['--card-w' as string]: `${geo.from.width}px`, transformPerspective: 700, zIndex: i }}
+            initial={{ opacity: 0, x: 0, y: 0, scale: 1, rotate: 0, rotateY: 0 }}
+            animate={{ opacity: 1, x: to.x, y: to.y, scale: to.scale, rotate: [0, spin, to.rotate], rotateY: c.seat === me ? [0, 0, 90] : 0 }}
+            transition={{
+              delay,
+              duration: dur,
+              ease: [0.25, 0.7, 0.35, 1],
+              opacity: { delay, duration: 0.01 },
+              rotate: { delay, duration: dur, times: [0, 0.45, 1] },
+              rotateY: { delay, duration: dur, times: [0, 0.62, 1] },
+            }}
+          />
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}
+
+function PlayerStrip({ name, score, active, away }: { name: string; score: number; active: boolean; away?: boolean }) {
+  return (
+    <div
+      className={`flex max-w-[16rem] items-center gap-2 rounded-full border py-1 pr-3.5 pl-3 transition-colors duration-300 ${
+        active ? 'border-gold/40 bg-gold/[0.07]' : 'border-white/[0.08] bg-black/10'
+      }`}
+    >
+      <span className={`inline-block flex-none ${active ? 'turn-dot' : 'h-[7px] w-[7px] rounded-full bg-white/15'}`} aria-hidden />
+      <span className={`min-w-0 truncate text-sm ${active ? 'text-cream' : 'text-mist'}`}>{name}</span>
+      {away && <span className="flex-none text-xs text-gold">away</span>}
+      <motion.span
+        key={score}
+        className="text-lg leading-6 font-semibold tabular"
+        initial={{ scale: 1.35, color: '#e8c279' }}
+        animate={{ scale: 1, color: '#f5f0e5' }}
+      >
         {score}
       </motion.span>
       {active && <span className="sr-only">to play</span>}
@@ -623,7 +926,7 @@ function RoundSummary({
   const failedDry = result.dries.find((d) => !d.success);
   return (
     <motion.div
-      className="absolute inset-x-3 z-20 rounded-3xl border border-white/10 bg-felt-raised/95 p-5 shadow-2xl backdrop-blur"
+      className="absolute inset-x-0 z-20 mx-auto w-[min(calc(100%-24px),24rem)] rounded-3xl border border-white/10 bg-felt-raised/95 p-5 shadow-2xl backdrop-blur short:p-4"
       initial={{ opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8 }}

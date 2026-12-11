@@ -40,7 +40,7 @@ export function Sheet({
             role="dialog"
             aria-modal="true"
             aria-label={label}
-            className="safe-bottom relative w-full max-w-md rounded-t-3xl border border-felt-line bg-felt-raised px-6 pt-5 shadow-2xl sm:rounded-3xl sm:pb-6"
+            className="safe-bottom relative max-h-[calc(100dvh-12px)] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-3xl border border-felt-line bg-felt-raised px-6 pt-5 shadow-2xl sm:rounded-3xl sm:pb-6 short:pt-4"
             initial={{ y: 40, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 40, opacity: 0 }}

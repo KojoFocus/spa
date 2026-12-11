@@ -46,7 +46,7 @@ Local development needs no external services. Without `DATABASE_URL`, the server
 ## Established game rules (summary; full detail in `docs/RULES.md`)
 
 - 35-card deck (6 to A in four suits, no A♠). A > K > … > 6. No trumps; only a higher card of the led suit wins.
-- Five cards each. The dealer deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. The round winner shuffles and deals the next round (the engine rejects `next`/`shuffle` from anyone else); the loser (`state.starter`) leads it. The first dealer is random. The trick winner leads.
+- Five cards each. The dealer deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. The round winner shuffles and deals the next round (the engine rejects `next`/`shuffle` from anyone else); the loser (`state.starter`) leads it. The first dealer is random and, with `opening: 'dealer'` (rooms and new solo matches), shuffles and deals round 1 from the `deal` phase. The trick winner leads.
 - Following suit is required but **not enforced** (Ogban). An off-suit card cannot win. The winner of trick 5 wins the round.
 - Final-trick points: 6 = 3, 7 = 2 (7 cutting a 6 = 1), otherwise 1. Earlier consecutive wins with the same low rank add their points (6, 6, 6 = 9); a mixed 6 and 7 counts only the most recent.
 - Dry: before a trick begins, declare ordered cards (first card exposed, the rest hidden, no same suit back to back). It succeeds if the last N tricks are won with those cards, in any order, and each card's points are then doubled (chain tricks before the dry add their points undoubled). A failed dry carries no penalty.

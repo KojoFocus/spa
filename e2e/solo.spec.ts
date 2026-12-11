@@ -16,9 +16,36 @@ async function startSolo(page: import('@playwright/test').Page, level = 'Beginne
 }
 
 test('home screen offers the main modes and nothing more', async ({ page }) => {
-  for (const name of ['Play with friends', 'Play computer', 'Join a game', 'Team match', 'Tournaments', 'My records'])
-    await expect(page.getByRole('button', { name })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Card collection' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Play' });
+  await expect(nav.getByRole('button')).toHaveText(['Play with friends→', 'Play computer→', 'Join with a code']);
+  for (const name of ['Records', 'Settings']) await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  // Team matches and tournaments are formats of Play with friends.
+  await nav.getByRole('button', { name: 'Play with friends' }).click();
+  for (const name of ['1 v 1', 'Teams', 'Tournament']) await expect(page.getByRole('group', { name: 'Format' }).getByRole('button', { name })).toBeVisible();
+});
+
+test('the first dealer shuffles and deals round 1 on screen', async ({ page }) => {
+  await page.evaluate(() => {
+    const prefs = JSON.parse(localStorage.getItem('spa.prefs.v2') ?? '{}');
+    localStorage.setItem('spa.prefs.v2', JSON.stringify({ ...prefs, motion: 'full' }));
+  });
+  await page.reload();
+  await startSolo(page);
+  // Before round 1: the full deck waits in the middle of the table for the random dealer.
+  await expect(page.getByRole('img', { name: 'Stock: 35 cards' })).toBeVisible();
+  await expect(page.locator('[data-hand-card]')).toHaveCount(0);
+  const text = (await status(page).textContent()) ?? '';
+  expect(text).toMatch(/^(You deal first|Ama shuffles first…)$/);
+  const deal = page.getByRole('button', { name: 'Shuffle & deal' });
+  if (text === 'You deal first') await deal.click();
+  else await expect(deal).toHaveCount(0);
+  // The dealer shuffles, then deals; the player's cards arrive face up and the stock moves aside.
+  await expect(page.getByRole('img', { name: 'Shuffling' })).toBeVisible();
+  await expect(status(page)).toHaveText(/^(You deal|Ama deals)$/);
+  await expect(page.getByRole('img', { name: 'Stock: 25 cards' })).toBeVisible({ timeout: 8000 });
+  await expect(page.locator('[data-hand-card]')).toHaveCount(5);
+  await expect(status(page)).not.toHaveText(/deal/);
+  await expectNoHiddenFaces(page);
 });
 
 test('mobile: touch-drag a card into the centre plays it', async ({ page }) => {

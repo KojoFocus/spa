@@ -19,6 +19,7 @@ Each rule is tagged with its source:
 
 - Each player receives five cards. The dealer deals: 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. [spec]
 - The winner of a round shuffles (when they choose to, or must) and deals the next one. The first dealer of a match is random. [owner]
+- A match begins with the full deck on the table: the first dealer shuffles it (as many times as they like) and deals round 1. Online, if the first dealer is idle past the grace period, the other player may shuffle and deal for them; the deal still counts as the dealer's. [owner][decision]
 - The player who did not deal, the loser of the previous round, leads the first trick. [spec][owner]
 - After a successful Ogban claim, the claimant deals and the offender leads the next round. [proto][owner]
 
