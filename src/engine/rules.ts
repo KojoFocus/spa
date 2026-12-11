@@ -13,6 +13,8 @@ export interface RuleConfig {
   lowCardChainSameRank: boolean;
   /** Whether dried cards must be played in the declared order. Owner and prototype: false. */
   dryStrictOrder: boolean;
+  /** Only sixes and sevens may be dried. Owner: true. Prototype: false (any card). */
+  dryLowCardsOnly: boolean;
   /** Multiplier applied to each dried card's points, for any number of cards. Owner and prototype: 2. */
   dryMultiplier: number;
   /** Ogban penalty size. */
@@ -34,6 +36,7 @@ export const DEFAULT_RULES: RuleConfig = {
   lowCardChainLength: 5,
   lowCardChainSameRank: true,
   dryStrictOrder: false,
+  dryLowCardsOnly: true,
   dryMultiplier: 2,
   ogbanPenalty: 3,
   falseOgbanPenalty: 0,
@@ -52,6 +55,7 @@ export function resolveRules(partial?: Partial<RuleConfig>): RuleConfig {
   const r = { ...DEFAULT_RULES, ...(partial ?? {}) };
   r.lowCardChainLength = Math.max(1, Math.min(5, Math.floor(r.lowCardChainLength)));
   r.lowCardChainSameRank = r.lowCardChainSameRank !== false;
+  r.dryLowCardsOnly = r.dryLowCardsOnly !== false;
   r.dryMultiplier = Math.max(1, Math.min(10, Math.floor(r.dryMultiplier)));
   r.ogbanPenalty = Math.max(0, Math.floor(r.ogbanPenalty));
   r.falseOgbanPenalty = Math.max(0, Math.floor(r.falseOgbanPenalty));
@@ -59,4 +63,9 @@ export function resolveRules(partial?: Partial<RuleConfig>): RuleConfig {
   r.handSize = 5;
   r.cardsPerRound = 10;
   return r;
+}
+
+/** Whether a card may be part of a dry under these rules. Matches older stored rules, where the field is absent (any card). */
+export function canDryCard(rank: number, rules: Pick<RuleConfig, 'dryLowCardsOnly'>): boolean {
+  return !rules.dryLowCardsOnly || rank <= 7;
 }

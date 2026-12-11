@@ -40,7 +40,12 @@ function randomAction(s: MatchState, rnd: () => number): Action {
     return { type: 'pickBlind', seat, positions: [0, 1 + Math.floor(rnd() * 4)] };
   }
   if (s.phase === 'play') {
-    if (r < 0.06 && hand.length) return { type: 'dry', seat, cards: hand.slice(0, 1 + Math.floor(rnd() * Math.min(3, hand.length))) };
+    if (r < 0.06 && hand.length) {
+      // Mostly sixes and sevens (the only cards that may be dried), sometimes any card.
+      const low = hand.filter((c) => rank(c) <= 7);
+      const from = low.length && rnd() < 0.8 ? low : hand;
+      return { type: 'dry', seat, cards: from.slice(0, 1 + Math.floor(rnd() * Math.min(3, from.length))) };
+    }
     if (r < 0.08) return { type: 'withdrawDry', seat };
     if (r < 0.1) return { type: 'ogban', seat, penalty: rnd() < 0.5 ? 'add' : 'deduct' };
     const turnHand = s.hands[s.turn];

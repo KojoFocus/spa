@@ -89,7 +89,7 @@ export function provenOffensesPublic(v: PlayerView, offender: Seat): { trick: nu
 }
 
 /** Weighted random subset sampling of the opponent's hand, honouring known cards and likely voids. */
-export function sampleOpponentHand(k: Knowledge, rnd: () => number, voidConfidence: number): CardId[] {
+export function sampleOpponentHand(k: Knowledge, rnd: () => number, voidConfidence: number, minLow = 0): CardId[] {
   const need = k.oppHandSize - k.oppKnown.length;
   if (need <= 0) return k.oppKnown.slice(0, k.oppHandSize);
   const treatVoid = new Set<Suit>([...k.oppVoid].filter(() => rnd() < voidConfidence));
@@ -97,10 +97,17 @@ export function sampleOpponentHand(k: Knowledge, rnd: () => number, voidConfiden
   if (pool.length < need) pool = k.unknown.slice();
   const hand = k.oppKnown.slice();
   const p = pool.slice();
-  for (let i = 0; i < need && p.length; i++) {
-    const j = Math.floor(rnd() * p.length);
-    hand.push(p[j]);
-    p.splice(j, 1);
+  const draw = (from: CardId[]) => {
+    const c = from[Math.floor(rnd() * from.length)];
+    hand.push(c);
+    p.splice(p.indexOf(c), 1);
+  };
+  // Hidden dried cards (sixes and sevens) are drawn from the low cards first.
+  for (let i = 0; i < Math.min(minLow, need); i++) {
+    const low = p.filter((c) => rank(c) <= 7);
+    if (!low.length) break;
+    draw(low);
   }
+  while (hand.length < k.oppKnown.length + need && p.length) draw(p);
   return hand;
 }

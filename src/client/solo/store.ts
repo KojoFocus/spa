@@ -1,5 +1,6 @@
 import type { BotMemory, Difficulty } from '../../ai/bot';
 import { newBotMemory } from '../../ai/bot';
+import { replay } from '../../engine';
 import type { Action } from '../../engine/types';
 import { api } from '../lib/api';
 import { ensureSession } from '../lib/session';
@@ -17,11 +18,16 @@ export interface SoloSave {
   finishedAt?: number;
   /** `dealer`: the match opened with the first dealer shuffling and dealing. Older saves were dealt at once. */
   opening?: 'dealer';
+  /** `2`: only sixes and sevens can be dried. Older saves allowed any card. */
+  ruleset?: 2;
 }
+
+/** Rule overrides for a save made under older rules (the server applies the same to its replay check). */
+export const legacyRules = (ruleset: unknown) => (ruleset === 2 ? undefined : { dryLowCardsOnly: false });
 
 /** Options that rebuild this match with `replay`. */
 export function soloOptions(s: SoloSave) {
-  return { target: s.target, seed: s.seed, opening: s.opening ?? 'dealt' } as const;
+  return { target: s.target, seed: s.seed, opening: s.opening ?? 'dealt', rules: legacyRules(s.ruleset) } as const;
 }
 
 const CURRENT = 'spa.solo.current';
@@ -53,6 +59,7 @@ export function newSoloSave(target: number, difficulty: Difficulty, myName: stri
     names: [myName || 'You', BOT_NAMES[difficulty]],
     startedAt: Date.now(),
     opening: 'dealer',
+    ruleset: 2,
   };
 }
 
@@ -61,7 +68,17 @@ export function loadSolo(): SoloSave | null {
     const raw = localStorage.getItem(CURRENT);
     if (!raw) return null;
     const s = JSON.parse(raw) as SoloSave;
-    return s.v === 2 ? s : null;
+    if (s.v !== 2) return null;
+    // A match in progress moves to the current rules if nothing in it breaks them.
+    if (s.ruleset !== 2) {
+      try {
+        replay(soloOptions({ ...s, ruleset: 2 }), s.actions);
+        s.ruleset = 2;
+      } catch {
+        /* keep the rules it was played under */
+      }
+    }
+    return s;
   } catch {
     return null;
   }
@@ -106,6 +123,7 @@ export async function flushResults() {
             seed: s.seed,
             target: s.target,
             opening: s.opening,
+            ruleset: s.ruleset,
             difficulty: s.difficulty,
             actions: s.actions,
             opponentName: s.names[1],

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyAction, createMatch, nextDealer, viewFor, type Action, type Seat } from '../../src/engine';
+import { applyAction, createMatch, nextDealer, rank, viewFor, type Action, type Seat } from '../../src/engine';
 import { decide, newBotMemory } from '../../src/ai/bot';
 import type { RoomView } from '../../src/shared/protocol';
 import { Player, playOut, testServer } from './harness';
@@ -401,9 +401,11 @@ describe('several server instances', () => {
 });
 
 describe('solo results', () => {
-  function soloLog(seed: number, target: number, opening: 'dealt' | 'dealer' = 'dealt') {
-    let s = createMatch({ target, seed, opening }).state;
+  /** A bot-vs-bot solo log. `highDry`: played under the older rules, with seat 0 drying a card above seven. */
+  function soloLog(seed: number, target: number, opening: 'dealt' | 'dealer' = 'dealt', highDry = false) {
+    let s = createMatch({ target, seed, opening, rules: highDry ? { dryLowCardsOnly: false } : undefined }).state;
     const actions: Action[] = [];
+    let dried = !highDry;
     if (s.phase === 'deal') {
       const a: Action = { type: 'next', seat: (1 - s.starter) as Seat, shuffle: true };
       s = applyAction(s, a).state;
@@ -411,6 +413,14 @@ describe('solo results', () => {
     }
     const mem = [newBotMemory(), newBotMemory()];
     while (s.phase !== 'matchEnd') {
+      const high = s.hands[0].find((c) => rank(c) > 7);
+      if (!dried && s.phase === 'play' && s.trick.cards.every((c) => c === null) && !s.dry[0] && high) {
+        const a: Action = { type: 'dry', seat: 0, cards: [high] };
+        s = applyAction(s, a).state;
+        actions.push(a);
+        dried = true;
+        continue;
+      }
       let acted = false;
       for (const seat of [0, 1] as Seat[]) {
         const d = decide(viewFor(s, seat), 'beginner', mem[seat]);
@@ -462,6 +472,21 @@ describe('solo results', () => {
     // Replayed with the wrong opening, the log does not fit.
     expect((await p.api('/solo/results', { ...body, opening: undefined })).status).toBe(422);
     expect((await p.api('/solo/results', body)).status).toBe(201);
+  });
+
+  it('checks dries against the rules the save was played under', async () => {
+    const p = new Player(srv.base, 'Solo');
+    await p.guest();
+    const { actions } = soloLog(11, 3, 'dealer', true);
+    expect(actions.some((a) => a.type === 'dry' && rank(a.cards[0]) > 7)).toBe(true);
+    const body = { id: crypto.randomUUID(), seed: 11, target: 3, difficulty: 'beginner', opening: 'dealer', actions, opponentName: 'Ama', startedAt: Date.now() - 60_000, finishedAt: Date.now() };
+    // Under the current rules (sixes and sevens only) the high-card dry is refused.
+    expect((await p.api('/solo/results', { ...body, ruleset: 2 })).status).toBe(422);
+    // A save from before the rule (no ruleset) still verifies.
+    expect((await p.api('/solo/results', body)).status).toBe(201);
+    // Logs played under the current rules verify with the marker.
+    const fresh = soloLog(12, 3, 'dealer');
+    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), seed: 12, actions: fresh.actions, ruleset: 2 })).status).toBe(201);
   });
 });
 

@@ -1,6 +1,6 @@
 import { fullDeck, isCardId, rank, suit, type CardId } from './cards';
 import { nextFloat, shuffleInPlace, toSeed } from './rng';
-import { normaliseTarget, resolveRules, type RuleConfig } from './rules';
+import { canDryCard, normaliseTarget, resolveRules, type RuleConfig } from './rules';
 import { scoreRound, trickWinner, validDryOrder } from './scoring';
 import {
   RuleError,
@@ -388,6 +388,7 @@ function declareDry(s: MatchState, seat: Seat, cards: CardId[], events: GameEven
   if (!Array.isArray(cards) || cards.length < 1 || cards.length > hand.length) throw new RuleError('dryCount', 'Select the cards to dry.');
   if (new Set(cards).size !== cards.length || !cards.every((c) => isCardId(c) && hand.includes(c)))
     throw new RuleError('dryCards', 'Dry with cards from your hand.');
+  if (!cards.every((c) => canDryCard(rank(c), s.rules))) throw new RuleError('dryLowCards', 'Only sixes and sevens can be dried.');
   if (!validDryOrder(cards)) throw new RuleError('drySameSuit', 'Separate cards of the same suit with another suit.');
   s.dry[seat] = { cards: cards.slice(), beforeTrick: s.tricks.length };
   s.stats[seat].driesDeclared++;

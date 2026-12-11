@@ -37,6 +37,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | Final-trick scoring, 7 cutting 6, same-rank low-card chain (mixed 6/7 counts the most recent) | ✅ | same |
 | Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
 | Dry scoring: single, double, triple, quadruple, out-of-order, failure | ✅ | same |
+| Dry limited to sixes and sevens (engine, bots, dry selection); rooms and solo saves from before the rule keep any card | ✅ | `dry.test.ts`, `bots.test.ts`, server integration |
 | Ogban: offense tracking, proof, +3/−3, negative scores, round end, review-time claim, match check | ✅ | `ogban.test.ts` |
 | No Ten exchange (non-dealer picks; self and opponent modes), Same Suit blind exchange, repeats | ✅ | `exchange-stock.test.ts` |
 | Stock carry-over, exhaustion, required and voluntary shuffle, played-area clearing | ✅ | same |
@@ -48,7 +49,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 |---|---|---|
 | Bots cannot cheat (decisions depend only on the redacted view) | ✅ | `tests/ai/bots.test.ts` |
 | Four profiles with distinct memory, search, detection and error rates | ✅ | same |
-| Strength ordering: Intermediate beats Beginner 65%, Expert beats Intermediate 83%, Master beats Expert 60% (arena) | ✅ | `bots.test.ts` checks the first two; `scripts/bot-arena.ts` |
+| Strength ordering: Intermediate beats Beginner 65%, Expert beats Intermediate 73%, Master beats Expert 59% (arena, 200 matches to 10, with the sixes-and-sevens dry) | ✅ | `bots.test.ts` checks the first two; `scripts/bot-arena.ts` |
 | Ogban detection from public cards; deliberate Ogban at Master (rare) | ✅ detection, 🟡 tactical Ogban | same |
 | Bots dry (heuristic and search-based) | ✅ | same |
 
@@ -127,5 +128,6 @@ The game's owner answered the five open questions; `docs/RULES.md` tags these ru
 3. **Dry multiplier:** each card's points are doubled, for any number of cards.
 4. **Low-card chain:** only a run of the same low card counts; with a 6 and a 7 mixed, only the most recent counts.
 5. **False Ogban claim:** no penalty; the claim is refused.
+6. **Dry cards:** only sixes and sevens can be dried.
 
 Still a [decision], open to change: a low-card chain that runs back before a multi-card dry adds those tricks undoubled, as the prototype did for a single dry.

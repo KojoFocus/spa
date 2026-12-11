@@ -225,7 +225,9 @@ export function apiRouter(database: Database, manager: RoomManager): Router {
           if (a?.seat !== 0 && a?.seat !== 1) throw new RuleError('badAction', 'Invalid seat');
           return parseAction(a, a.seat as 0 | 1);
         });
-        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt' });
+        // Saves without `ruleset: 2` were played when any card could be dried.
+        const rules = b.ruleset === 2 ? undefined : { dryLowCardsOnly: false };
+        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt', rules });
         state = start.state;
         events.push(...start.events);
         for (const a of actions) {

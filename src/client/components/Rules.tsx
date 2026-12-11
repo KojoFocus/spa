@@ -18,7 +18,7 @@ export function RulesSheet({ open, onClose }: { open: boolean; onClose: () => vo
           in a row, and each one counts. A 6 and a 7 mixed: only the last counts.
         </Rule>
         <Rule title="Dry">
-          Before a trick begins, declare the cards you will finish with. Your opponent sees only the first. Win the last tricks with them, in any
+          Before a trick begins, declare the sixes and sevens you will finish with. Your opponent sees only the first. Win the last tricks with them, in any
           order, and each card's points double: a dry 6 is 6, a 6 and 7 is 10. A failed dry costs nothing.
         </Rule>
         <Rule title="Ogban">

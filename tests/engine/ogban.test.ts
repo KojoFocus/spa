@@ -5,7 +5,7 @@ import { assertConservation, playTricks, setup } from '../helpers';
 // Seat 1 leads hearts; seat 0 holds a heart (7H) but plays 9C instead: an offense.
 const hands: [CardId[], CardId[]] = [
   ['7H', '9C', 'TD', 'JD', 'QS'],
-  ['AH', '8C', '8S', '9S', 'TS'],
+  ['AH', '8C', '8S', '7S', 'TS'],
 ];
 
 function offended() {
@@ -70,7 +70,7 @@ describe('Ogban', () => {
 
   it('ends the round immediately and clears dry declarations', () => {
     let s = offended();
-    s = applyAction(s, { type: 'dry', seat: 1, cards: ['9S'] }).state;
+    s = applyAction(s, { type: 'dry', seat: 1, cards: ['7S'] }).state;
     s = playTricks(s, [['8S', 'QS']]);
     s = applyAction(s, { type: 'play', seat: 0, card: '7H' }).state;
     s = applyAction(s, { type: 'ogban', seat: 1, penalty: 'add' }).state;

@@ -36,7 +36,7 @@ export function ogbanSave(): string {
       act({ type: 'play', seat, card });
       if (provenOffense(s, 0)) {
         act({ type: 'ogban', seat: 0, penalty: 'deduct' });
-        const save = { v: 2, id: crypto.randomUUID(), seed, target: 20, difficulty: 'beginner', actions, memory: newBotMemory(), names: ['Tester', 'Ama'], startedAt: Date.now(), opening: 'dealer' };
+        const save = { v: 2, id: crypto.randomUUID(), seed, target: 20, difficulty: 'beginner', actions, memory: newBotMemory(), names: ['Tester', 'Ama'], startedAt: Date.now(), opening: 'dealer', ruleset: 2 };
         return JSON.stringify(save);
       }
     }

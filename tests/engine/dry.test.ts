@@ -26,10 +26,10 @@ describe('dry scoring', () => {
   });
 
   it('triple and quadruple dries double the summed trick points', () => {
-    // 6♠ 8♦ 7♠ = 2 × (3 + 1 + 2) = 12
+    // 6♠ 7♦ 7♠ = 2 × (3 + 2 + 2) = 14
     expect(
-      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(0, '8D', '9C', 0), T(0, '7S', 'TH', 0)], [dry(['6S', '8D', '7S']), null], DEFAULT_RULES).points,
-    ).toBe(12);
+      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(0, '7D', '9C', 0), T(0, '7S', 'TH', 0)], [dry(['6S', '7D', '7S']), null], DEFAULT_RULES).points,
+    ).toBe(14);
     expect(
       scoreRound(
         [...filler(1), T(0, '6S', '9H', 0), T(0, '6D', '9C', 0), T(0, '7S', 'TH', 0), T(0, '6C', 'JH', 0)],
@@ -51,11 +51,11 @@ describe('dry scoring', () => {
   });
 
   it('skips a dry trick whose card shares a suit with the next one (out-of-order play)', () => {
-    // Declared 6♠ 8♦ 7♠ but played 6♠ 7♠ 8♦: the 6♠ trick is followed by another spade and does not count.
+    // Declared 6♠ 7♦ 7♠ but played 6♠ 7♠ 7♦: the 6♠ trick is followed by another spade and does not count.
     expect(
-      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(0, '7S', '9C', 0), T(0, '8D', 'TH', 0)], [dry(['6S', '8D', '7S']), null], DEFAULT_RULES)
+      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(0, '7S', '9C', 0), T(0, '7D', 'TH', 0)], [dry(['6S', '7D', '7S']), null], DEFAULT_RULES)
         .points,
-    ).toBe(2 * (2 + 1));
+    ).toBe(2 * (2 + 2));
   });
 
   it('a failed dry scores normally without penalty', () => {
@@ -88,7 +88,20 @@ describe('dry declarations', () => {
     expect(validDryOrder(['6S', '8D', '7S'])).toBe(true);
     const s = setup({ hands, starter: 1 });
     expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '7S'] })).toThrow(/same suit/i);
-    expect(applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '8D', '7S'] }).state.dry[0]!.cards).toEqual(['6S', '8D', '7S']);
+    expect(applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '7H', '7S'] }).state.dry[0]!.cards).toEqual(['6S', '7H', '7S']);
+  });
+
+  it('accepts only sixes and sevens', () => {
+    const s = setup({ hands, starter: 0 });
+    expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['AC'] })).toThrow(/sixes and sevens/i);
+    expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '8D', '7S'] })).toThrow(/sixes and sevens/i);
+    expect(applyAction(s, { type: 'dry', seat: 0, cards: ['7H'] }).state.dry[0]!.cards).toEqual(['7H']);
+    // The older rule (any card) stays available, and applies to rooms stored before the rule existed.
+    const any = setup({ hands, starter: 0, rules: { dryLowCardsOnly: false } });
+    expect(applyAction(any, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
+    const stored = structuredClone(s);
+    delete (stored.rules as { dryLowCardsOnly?: boolean }).dryLowCardsOnly;
+    expect(applyAction(stored, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
   });
 
   it('finds a valid arrangement when one exists', () => {
@@ -108,11 +121,11 @@ describe('dry declarations', () => {
 
   it('exposes only the first card to the opponent and can be withdrawn', () => {
     let s = setup({ hands, starter: 0 });
-    s = applyAction(s, { type: 'dry', seat: 0, cards: ['7H', '6S', '8D'] }).state;
+    s = applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '7H', '7S'] }).state;
     const opp = viewFor(s, 1);
-    expect(opp.opponentDry).toEqual({ exposed: '7H', hidden: 2, count: 3 });
-    expect(JSON.stringify(opp)).not.toContain('6S');
-    expect(JSON.stringify(opp)).not.toContain('8D');
+    expect(opp.opponentDry).toEqual({ exposed: '6S', hidden: 2, count: 3 });
+    expect(JSON.stringify(opp)).not.toContain('7H');
+    expect(JSON.stringify(opp)).not.toContain('7S');
     expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['6S'] })).toThrow(/withdraw/i);
     const r = applyAction(s, { type: 'withdrawDry', seat: 0 });
     expect(r.state.dry[0]).toBeNull();
@@ -120,21 +133,21 @@ describe('dry declarations', () => {
   });
 
   it('scores a successful dry in a real round, and dried cards remain playable', () => {
-    let s = setup({ hands: [['AH', 'KH', 'QH', 'JD', '6C'], ['7H', '8H', '9H', 'TH', '8S']], starter: 0 });
+    let s = setup({ hands: [['AH', 'KH', 'QH', '7D', '6C'], ['8H', '9H', 'TH', 'JH', '8S']], starter: 0 });
     s = playTricks(s, [
-      ['AH', '7H'],
-      ['KH', '8H'],
-      ['QH', '9H'],
+      ['AH', '8H'],
+      ['KH', '9H'],
+      ['QH', 'TH'],
     ]);
-    s = applyAction(s, { type: 'dry', seat: 0, cards: ['6C', 'JD'] }).state;
+    s = applyAction(s, { type: 'dry', seat: 0, cards: ['6C', '7D'] }).state;
     s = playTricks(s, [
-      ['JD', 'TH'],
+      ['7D', 'JH'],
       ['6C', '8S'],
     ]);
     expect(s.lastResult!.winner).toBe(0);
-    // Dry tricks: J♦ (1) and 6♣ (3) → 2 × 4 = 8.
-    expect(s.lastResult!.points).toBe(8);
-    expect(s.lastResult!.dries).toEqual([{ seat: 0, cards: ['6C', 'JD'], success: true }]);
+    // Dry tricks: 7♦ (2) and 6♣ (3) → 2 × 5 = 10.
+    expect(s.lastResult!.points).toBe(10);
+    expect(s.lastResult!.dries).toEqual([{ seat: 0, cards: ['6C', '7D'], success: true }]);
     expect(s.stats[0].driesWon).toBe(1);
   });
 });

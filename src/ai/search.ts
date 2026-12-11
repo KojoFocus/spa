@@ -1,5 +1,5 @@
-import { suit, type CardId } from '../engine/cards';
-import type { RuleConfig } from '../engine/rules';
+import { rank, suit, type CardId } from '../engine/cards';
+import { canDryCard, type RuleConfig } from '../engine/rules';
 import { arrangeDry, drySucceeded, scoreRound, trickWinner } from '../engine/scoring';
 import { other, type DryDeclaration, type Seat, type TrickRecord } from '../engine/types';
 
@@ -43,7 +43,7 @@ export function evaluateRound(tricks: TrickRecord[], dry: (DryDeclaration | null
   if (!dry[w] && limit > 0) {
     for (let k = 1; k <= Math.min(limit, tricks.length); k++) {
       const tail = tricks.slice(-k);
-      if (!tail.every((t) => t.winner === w)) break;
+      if (!tail.every((t) => t.winner === w && canDryCard(rank(t.cards[w]), ctx.rules))) break;
       const order = arrangeDry(tail.map((t) => t.cards[w]));
       if (!order) continue;
       const d: DryDeclaration = { cards: order, beforeTrick: tricks.length - k };

@@ -1,7 +1,8 @@
 import { AnimatePresence, LayoutGroup, motion, type PanInfo } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { cardLabel, sortHand, suit, SUIT_SYMBOL, type CardId } from '../../engine/cards';
+import { cardLabel, rank, sortHand, suit, SUIT_SYMBOL, type CardId } from '../../engine/cards';
+import { canDryCard } from '../../engine/rules';
 import { validDryOrder } from '../../engine/scoring';
 import { other, type Action, type GameEvent, type OgbanEvidence, type RoundResult, type Seat, type TrickRecord } from '../../engine/types';
 import type { PlayerView } from '../../engine/view';
@@ -96,6 +97,7 @@ export function Table(props: TableProps) {
   const opp = other(me);
   const [mode, setMode] = useState<'idle' | 'dry' | 'exchange'>('idle');
   const [picks, setPicks] = useState<CardId[]>([]);
+  const [dryHint, setDryHint] = useState(false);
   const [raised, setRaised] = useState<CardId | null>(null);
   // Number of completed tricks already shown sliding to the pile, per round.
   const [ack, setAck] = useState({ round: v.round, tricks: v.tricks.length });
@@ -180,6 +182,7 @@ export function Table(props: TableProps) {
   }, [mode, v.phase, v.trick.cards, v.myDry, v.exchange.reason]);
   useEffect(() => {
     setPicks([]);
+    setDryHint(false);
     props.onSelecting?.(mode !== 'idle');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
@@ -229,7 +232,8 @@ export function Table(props: TableProps) {
   const dried = (v.myDry ?? []).filter((c) => v.hand.includes(c));
   const handCards = useMemo(() => sortHand(v.hand.filter((c) => !dried.includes(c))), [v.hand, dried]);
   const trickEmpty = v.trick.cards.every((c) => c === null);
-  const canDry = v.phase === 'play' && trickEmpty && !v.myDry && v.hand.length > 0;
+  const dryable = (c: CardId) => canDryCard(rank(c), v.rules);
+  const canDry = v.phase === 'play' && trickEmpty && !v.myDry && v.hand.some(dryable);
   const reviewOpen = v.phase === 'roundEnd' && v.lastResult?.kind === 'tricks' && v.lastResult.round === v.round;
   const ogbanAvailable = v.phase === 'play' || reviewOpen;
   const centre = linger ? linger.cards : v.trick.cards;
@@ -244,6 +248,12 @@ export function Table(props: TableProps) {
 
   const onCardTap = (card: CardId) => {
     if (mode === 'dry') {
+      if (!dryable(card)) {
+        setDryHint(true);
+        playSound('error');
+        return;
+      }
+      setDryHint(false);
       setPicks((p) => (p.includes(card) ? p.filter((x) => x !== card) : [...p, card]));
       playSound('select');
       return;
@@ -308,7 +318,7 @@ export function Table(props: TableProps) {
     }
     if (v.phase === 'play') {
       if (showDry && v.opponentDry) return `${names[1]} dries ${v.opponentDry.count === 1 ? 'one card' : `${v.opponentDry.count} cards`}`;
-      if (mode === 'dry') return dryError ?? (picks.length ? `Dry ${picks.length} · first card is shown` : 'Select cards in playing order');
+      if (mode === 'dry') return dryError ?? (dryHint ? 'Only sixes and sevens can be dried' : picks.length ? `Dry ${picks.length} · first card is shown` : 'Select cards in playing order');
       if (linger) return linger.winner === me ? 'You take the trick' : `${names[1]} takes the trick`;
       if (myTurn) return led ? `Your turn · follow ${SUIT_SYMBOL[suit(led)]}` : 'Your lead';
       if (props.opponentAway) return `${names[1]} is reconnecting…`;
@@ -338,7 +348,7 @@ export function Table(props: TableProps) {
         aria-pressed={isRaised || picked >= 0}
         selected={picked >= 0 || isRaised}
         badge={picked >= 0 && mode === 'dry' ? picked + 1 : null}
-        dimmed={myTurn && mode === 'idle' && !!led && suit(card) !== suit(led) && v.hand.some((c) => suit(c) === suit(led))}
+        dimmed={(mode === 'dry' && row === 'hand' && !dryable(card)) || (myTurn && mode === 'idle' && !!led && suit(card) !== suit(led) && v.hand.some((c) => suit(c) === suit(led)))}
         drag={dragEnabled}
         dragSnapToOrigin
         dragMomentum={false}

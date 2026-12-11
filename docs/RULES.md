@@ -60,14 +60,15 @@ Low-card chain: walking back from the final trick, each consecutive trick that t
 ## 6. Dry
 
 - One Dry action. A player selects one or more cards from their hand in their intended playing order. The first card is shown to the opponent and the rest stay hidden. [spec]
+- Only sixes and sevens can be dried. [owner] Configurable: `rules.dryLowCardsOnly` (default `true`). Rooms and solo matches started before this rule keep the older behaviour, where any card could be dried.
 - A dry can be declared before a trick begins, meaning no card of the current trick has been played, even when the opponent is due to lead. Once the lead card is on the table, the opportunity for that trick closes. [spec][proto]
 - A declared dry is laid on the table for both players to see before the trick goes on. Against the computer, the player's lead waits until the computer has decided whether to dry. [owner]
-- In the declared order, two consecutive cards may not share a suit unless a card of another suit sits between them: `6♠ 7♠` is invalid, `6♠ 7♥` is valid, `6♠ 8♦ 7♠` is valid. [spec][proto]
+- In the declared order, two consecutive cards may not share a suit unless a card of another suit sits between them: `6♠ 7♠` is invalid, `6♠ 7♥` is valid, `6♠ 7♦ 7♠` is valid. [spec][proto]
 - A declaration can be withdrawn at any time during play. A player holds at most one declaration; to change it, withdraw it and declare again before a later trick. [proto]
 - **Success:** the player wins the round, and their last *N* tricks (N = number of declared cards) were all won with declared cards. [proto]
   - [owner] The declared cards count in **any order** within those last N tricks. The declared order decides only which card is exposed. Configurable: `rules.dryStrictOrder` (default `false`).
 - **Value of a successful dry:** each dry trick's points are doubled, for any number of cards, so a triple or quadruple dry is also ×2. [proto][owner] A dry trick whose winning card has the same suit as the next dry trick's winning card does not count, which can only happen when the cards are played out of the declared order. [proto]
-  - Single 6 = 6. Single 7 = 4. A 6 and a 7 = 10. Single 7 that cuts a 6 = 2. `6♠ 8♦ 7♠` = 2 × (3 + 1 + 2) = 12.
+  - Single 6 = 6. Single 7 = 4. A 6 and a 7 = 10. Single 7 that cuts a 6 = 2. `6♠ 7♦ 7♠` = 2 × (3 + 2 + 2) = 14.
 - A low-card chain that runs back before the dry tricks adds those tricks' points, undoubled. [proto] for a single dry; [decision] for longer chains.
   - Single dry 6 after a trick-4 win with a 6 = 6 + 3 = 9. After a trick-4 win with a 7 it is mixed, so 6. Three sixes with the last two dried = 2 × (3 + 3) + 3 = 15.
 - A failed dry scores the round normally. There is no extra penalty. [spec]

@@ -135,9 +135,9 @@ describe('computer opponents', () => {
     expect(misses).toBeLessThan(50);
   });
 
-  it('dries a near-certain final card (Expert/Master)', () => {
-    // Bot (seat 0) won trick 4 and holds the last ace of clubs: a dry of 1 doubles a sure point.
-    let s = setup({ hands: [['KH', 'QH', 'JH', 'TH', 'AC'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
+  it('dries a likely final six (Expert/Master)', () => {
+    // Bot (seat 0) won trick 4 and leads its last card, the 6 of clubs: a dry doubles its 3 points.
+    let s = setup({ hands: [['KH', 'QH', 'JH', 'TH', '6C'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
     for (const [a, b] of [
       ['KH', '7H'],
       ['QH', '8H'],
@@ -146,7 +146,22 @@ describe('computer opponents', () => {
     ])
       s = applyAction(applyAction(s, { type: 'play', seat: 0, card: a }).state, { type: 'play', seat: 1, card: b }).state;
     const d = decide(viewFor(s, 0), 'master', newBotMemory(), mulberry(2));
-    expect(d.action).toEqual({ type: 'dry', seat: 0, cards: ['AC'] });
+    expect(d.action).toEqual({ type: 'dry', seat: 0, cards: ['6C'] });
+  });
+
+  it('never dries a card above seven, even a sure winner', () => {
+    // The last ace of clubs cannot lose, but only sixes and sevens can be dried.
+    let s = setup({ hands: [['KH', 'QH', 'JH', 'TH', 'AC'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
+    for (const [a, b] of [
+      ['KH', '7H'],
+      ['QH', '8H'],
+      ['JH', '9H'],
+      ['TH', '6D'],
+    ])
+      s = applyAction(applyAction(s, { type: 'play', seat: 0, card: a }).state, { type: 'play', seat: 1, card: b }).state;
+    for (const level of ['beginner', 'intermediate', 'expert', 'master'] as Difficulty[]) {
+      for (let i = 0; i < 5; i++) expect(decide(viewFor(s, 0), level, newBotMemory(), mulberry(i)).action).toEqual({ type: 'play', seat: 0, card: 'AC' });
+    }
   });
 
   it('follows suit when it can (no accidental Ogban at Master)', () => {

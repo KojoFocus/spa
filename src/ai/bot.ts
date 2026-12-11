@@ -1,4 +1,5 @@
 import { rank, suit, type CardId } from '../engine/cards';
+import { canDryCard } from '../engine/rules';
 import { arrangeDry } from '../engine/scoring';
 import { other, type Action, type OgbanPenalty, type Seat } from '../engine/types';
 import type { PlayerView } from '../engine/view';
@@ -214,7 +215,7 @@ function heuristicDry(v: PlayerView, k: Knowledge, level: Difficulty, rnd: () =>
     return null;
   }
   // Intermediate: dry while leading when the remaining cards are unlikely to be beaten.
-  if (!leading) return null;
+  if (!leading || !hand.every((c) => canDryCard(rank(c), v.rules))) return null;
   if (hand.length === 1) return beatRisk(hand[0], k) < 0.3 ? hand.slice() : null;
   if (hand.every((c) => higherUnknown(k, c) === 0) || (hand.every((c) => beatRisk(c, k) < 0.15) && rnd() < 0.7)) return arrangeDry(hand);
   return null;
@@ -233,7 +234,8 @@ function searchContext(v: PlayerView, p: Profile, botDryLimit: number, oppDryLim
 function determinise(v: PlayerView, k: Knowledge, p: Profile, rnd: () => number): SimState {
   const me = v.seat;
   const opp = other(me);
-  const oppHand = sampleOpponentHand(k, rnd, p.voidConfidence);
+  const hiddenLow = v.opponentDry && v.rules.dryLowCardsOnly ? v.opponentDry.hidden : 0;
+  const oppHand = sampleOpponentHand(k, rnd, p.voidConfidence, hiddenLow);
   const hands: CardId[][] = [];
   hands[me] = v.hand.slice();
   hands[opp] = oppHand;
@@ -242,7 +244,10 @@ function determinise(v: PlayerView, k: Knowledge, p: Profile, rnd: () => number)
   if (v.opponentDry) {
     // Hidden dried cards: assume the opponent's lowest remaining cards, keeping the exposed one first.
     const exposed = v.opponentDry.exposed;
-    const rest = oppHand.filter((c) => c !== exposed).sort((a, b) => rank(a) - rank(b)).slice(0, v.opponentDry.hidden);
+    const rest = oppHand
+      .filter((c) => c !== exposed && canDryCard(rank(c), v.rules))
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, v.opponentDry.hidden);
     const cards = exposed ? [exposed, ...rest] : rest;
     if (cards.length) dry[opp] = { cards, beforeTrick: 0 };
   }
@@ -304,6 +309,8 @@ function searchDry(v: PlayerView, k: Knowledge, p: Profile, rnd: () => number): 
   const hand = v.hand;
   if (hand.length > 3 || !hand.length) return null;
   // Declare as late as possible: a dry covering every remaining card, decided now or never.
+  // With a card that cannot be dried still in hand, wait until it has been played.
+  if (!hand.every((c) => canDryCard(rank(c), v.rules))) return null;
   const exposedFirst = hand.slice().sort((a, b) => rank(b) - rank(a))[0];
   const order = arrangeDry(hand, exposedFirst) ?? arrangeDry(hand);
   if (!order) return null;

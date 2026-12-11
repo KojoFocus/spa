@@ -119,14 +119,21 @@ test('a solo match survives a reload and can be resumed from home', async ({ pag
 
 test('dry: select cards in order, see the declaration, withdraw it', async ({ page }) => {
   await startSolo(page, 'Beginner', '50');
-  // Wait for a moment when drying is possible.
-  for (let i = 0; i < 60; i++) {
+  // Wait for a moment when drying is possible (a six or seven in hand).
+  for (let i = 0; i < 80; i++) {
     if (await page.getByRole('button', { name: 'Dry', exact: true }).isVisible()) break;
     await playStep(page, 'mouse');
   }
   await page.getByRole('button', { name: 'Dry', exact: true }).click();
   const cards = page.getByLabel('Your hand').locator('[data-hand-card]');
-  await cards.first().click();
+  // Only sixes and sevens can be dried: a higher card is refused with a hint.
+  const high = cards.and(page.locator(':not([aria-label^="six"]):not([aria-label^="seven"])'));
+  if ((await high.count()) > 0) {
+    await high.first().click();
+    await expect(page.getByText('Only sixes and sevens can be dried')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Dry \d$/ })).toHaveCount(0);
+  }
+  await cards.and(page.locator('[aria-label^="six"], [aria-label^="seven"]')).first().click();
   await expect(page.getByRole('button', { name: /^Dry 1$/ })).toBeEnabled();
   await page.getByRole('button', { name: /^Dry 1$/ }).click();
   await expect(page.getByRole('button', { name: 'Withdraw' })).toBeVisible();
