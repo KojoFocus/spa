@@ -149,7 +149,7 @@ export function Table(props: TableProps) {
   const showDry = !!oppDry && dryShown !== evSeq && !!v.opponentDry && v.phase === 'play';
   useEffect(() => {
     if (!oppDry) return;
-    const id = setTimeout(() => setDryShown(evSeq), reduced ? 1400 : 2100);
+    const id = setTimeout(() => setDryShown(evSeq), reduced ? 2200 : 3200);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [evSeq, !!oppDry, reduced]);
@@ -327,7 +327,10 @@ export function Table(props: TableProps) {
       return `${names[1]} is considering an exchange…`;
     }
     if (v.phase === 'play') {
-      if (showDry && v.opponentDry) return `${names[1]} dries ${v.opponentDry.count === 1 ? 'one card' : `${v.opponentDry.count} cards`}`;
+      if (showDry && v.opponentDry) {
+        const shown = v.opponentDry.exposed ? cardLabel(v.opponentDry.exposed) : '';
+        return v.opponentDry.count === 1 ? `${names[1]} dries ${shown}` : `${names[1]} dries ${v.opponentDry.count} cards · ${shown} shown`;
+      }
       if (mode === 'dry') return dryError ?? (dryHint ? 'Only sixes and sevens can be dried' : picks.length ? `Dry ${picks.length} · first card is shown` : 'Select cards in playing order');
       if (linger) return linger.winner === me ? 'You take the trick' : `${names[1]} takes the trick`;
       if (myTurn) return led ? `Your turn · follow ${SUIT_SYMBOL[suit(led)]}` : 'Your lead';
@@ -456,13 +459,24 @@ export function Table(props: TableProps) {
                     originRef={playedFromBench ? benchRef : oppHandRef}
                     slotRef={oppSlotRef}
                     reduced={reduced || shownCardPlayed}
+                    dried={!!v.opponentDry?.played.includes(centre[opp]!)}
                   />
                 ) : (
                   <Slot />
                 )}
               </div>
               <div className="tb-slot" style={{ zIndex: 2 }}>
-                {centre[me] ? <CardView key={lid(centre[me]!)} layoutId={lid(centre[me]!)} card={centre[me]!} /> : <Slot glow={dragEnabled} />}
+                {centre[me] ? (
+                  <CardView
+                    key={lid(centre[me]!)}
+                    layoutId={lid(centre[me]!)}
+                    card={centre[me]!}
+                    selected={!!v.myDry?.includes(centre[me]!)}
+                    badge={v.myDry?.includes(centre[me]!) ? 'Dry' : null}
+                  />
+                ) : (
+                  <Slot glow={dragEnabled} />
+                )}
               </div>
             </div>
             {/* the stock: beside the play, or in the middle while it is shuffled and dealt */}
@@ -753,7 +767,7 @@ function BenchCard({
   // The flight is on a wrapper: the card's own transform belongs to its layout id (it later moves to the trick).
   return (
     <motion.div ref={ref} style={{ ...style, position: 'relative', x, y, scale, opacity }}>
-      <CardView layoutId={layoutId} card={card} style={{ rotateY }} />
+      <CardView layoutId={layoutId} card={card} selected={!!card} style={{ rotateY }} />
     </motion.div>
   );
 }
@@ -768,12 +782,15 @@ function TableCard({
   originRef,
   slotRef,
   reduced: still,
+  dried,
 }: {
   card: CardId;
   layoutId: string;
   originRef: RefObject<HTMLDivElement | null>;
   slotRef: RefObject<HTMLDivElement | null>;
   reduced: boolean;
+  /** A card of the opponent's dry: marked so it is still seen as one once it is in the trick. */
+  dried: boolean;
 }) {
   const [from] = useState(() => {
     const h = originRef.current?.getBoundingClientRect();
@@ -786,6 +803,8 @@ function TableCard({
       key={layoutId}
       layoutId={layoutId}
       card={card}
+      selected={dried}
+      badge={dried ? 'Dry' : null}
       initial={from ? { x: from.x, y: from.y, rotateY: 180, scale: 0.7 } : false}
       animate={{ x: 0, y: 0, rotateY: 0, scale: 1 }}
       transition={{ duration: 0.55, ease: [0.2, 0.8, 0.2, 1] }}
@@ -1140,7 +1159,6 @@ function RoundSummary({
       : result.winner === me
         ? 'You win the round'
         : `${names[1]} wins the round`;
-  const failedDry = result.dries.find((d) => !d.success);
   return (
     <motion.div
       className="absolute inset-x-0 z-20 mx-auto w-[min(calc(100%-24px),24rem)] rounded-3xl border border-white/10 bg-felt-raised/95 p-5 shadow-2xl backdrop-blur short:p-4"
@@ -1172,7 +1190,19 @@ function RoundSummary({
           </li>
         </ul>
       )}
-      {failedDry && <p className="mt-1 text-xs text-mist">{failedDry.seat === me ? 'Your' : `${names[1]}'s`} dry did not hold.</p>}
+      {/* Every dry of the round, face up: all its cards have been played by now. */}
+      {result.kind === 'tricks' &&
+        result.dries.map((d) => (
+          <div key={d.seat} role="group" className="tb-sum-dry mt-3 flex items-center gap-2" aria-label={`${d.seat === me ? 'Your' : `${names[1]}'s`} dry: ${d.cards.map(cardLabel).join(', ')}`}>
+            <span className="label text-gold">{d.seat === me ? 'Your dry' : `${names[1]}'s dry`}</span>
+            <div className="flex gap-1">
+              {d.cards.map((c) => (
+                <CardView key={c} card={c} size="mini" selected={d.success} />
+              ))}
+            </div>
+            {!d.success && <span className="ml-auto text-xs text-mist">did not hold</span>}
+          </div>
+        ))}
       <div className="mt-4 flex items-center justify-between gap-2">
         <span className="text-sm text-mist tabular">
           {view.scores[me]} – {view.scores[other(me)]}

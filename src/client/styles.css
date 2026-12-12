@@ -367,6 +367,10 @@ button:disabled {
 .table-root .card.mini {
   --card-w: clamp(24px, calc(var(--cw) * 0.36), 34px);
 }
+/* The round's dries in the summary. */
+.table-root .tb-sum-dry .card.mini {
+  --card-w: clamp(30px, calc(var(--cw) * 0.42), 44px);
+}
 
 .tb-head {
   display: grid;

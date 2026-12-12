@@ -21,6 +21,8 @@ export interface OpponentDryView {
   hidden: number;
   /** Total declared. */
   count: number;
+  /** Dried cards the opponent has already played this round. They came off the table face up, so they are public. */
+  played: CardId[];
 }
 
 export interface PlayerView {
@@ -77,7 +79,10 @@ export function viewFor(s: MatchState, seat: Seat): PlayerView {
   if (od) {
     const inHand = od.cards.filter((c) => s.hands[opp].includes(c));
     const exposed = s.hands[opp].includes(od.cards[0]) ? od.cards[0] : null;
-    opponentDry = { exposed, hidden: inHand.length - (exposed ? 1 : 0), count: od.cards.length };
+    // In playing order (public), not declared order.
+    const onTable = [...s.tricks.map((t) => t.cards[opp]), s.trick.cards[opp]];
+    const played = onTable.filter((c): c is CardId => !!c && od.cards.includes(c));
+    opponentDry = { exposed, hidden: inHand.length - (exposed ? 1 : 0), count: od.cards.length, played };
   }
   const reason = s.phase === 'exchange' && !s.exchange.ready[seat] && canExchange(s, seat) ? exchangeReason(s.hands[seat]) : null;
   const incoming = s.exchange.pending[opp];

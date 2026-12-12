@@ -138,7 +138,7 @@ describe('dry declarations', () => {
     let s = setup({ hands, starter: 0 });
     s = applyAction(s, { type: 'dry', seat: 0, cards: ['6S', '7H', '7S'] }).state;
     const opp = viewFor(s, 1);
-    expect(opp.opponentDry).toEqual({ exposed: '6S', hidden: 2, count: 3 });
+    expect(opp.opponentDry).toEqual({ exposed: '6S', hidden: 2, count: 3, played: [] });
     expect(JSON.stringify(opp)).not.toContain('7H');
     expect(JSON.stringify(opp)).not.toContain('7S');
     expect(() => applyAction(s, { type: 'dry', seat: 0, cards: ['6S'] })).toThrow(/withdraw/i);
@@ -155,10 +155,12 @@ describe('dry declarations', () => {
       ['QH', 'TH'],
     ]);
     s = applyAction(s, { type: 'dry', seat: 0, cards: ['6C', '7D'] }).state;
-    s = playTricks(s, [
-      ['7D', 'JH'],
-      ['6C', '8S'],
-    ]);
+    // Played out of the declared order: the opponent learns each dried card as it comes off the table, in playing order.
+    s = applyAction(s, { type: 'play', seat: 0, card: '7D' }).state;
+    expect(viewFor(s, 1).opponentDry).toEqual({ exposed: '6C', hidden: 0, count: 2, played: ['7D'] });
+    s = applyAction(s, { type: 'play', seat: 1, card: 'JH' }).state;
+    s = playTricks(s, [['6C', '8S']]);
+    expect(viewFor(s, 1).opponentDry!.played).toEqual(['7D', '6C']);
     expect(s.lastResult!.winner).toBe(0);
     // Dry tricks: 7♦ (2) and 6♣ (3) → 2 × 5 = 10.
     expect(s.lastResult!.points).toBe(10);
