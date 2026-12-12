@@ -1,5 +1,5 @@
-import { AnimatePresence, LayoutGroup, motion, type PanInfo } from 'motion/react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { animate, AnimatePresence, LayoutGroup, motion, useMotionValue, type PanInfo } from 'motion/react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { cardLabel, rank, sortHand, suit, SUIT_SYMBOL, type CardId } from '../../engine/cards';
 import { canDryCard } from '../../engine/rules';
@@ -108,6 +108,7 @@ export function Table(props: TableProps) {
   const tableRef = useRef<HTMLDivElement>(null);
   const oppHandRef = useRef<HTMLDivElement>(null);
   const oppSlotRef = useRef<HTMLDivElement>(null);
+  const benchRef = useRef<HTMLDivElement>(null);
   const handRef = useRef<HTMLDivElement>(null);
   const deckAnchorRef = useRef<HTMLDivElement>(null);
   const seen = useRef({ seq: props.events?.seq ?? -1 });
@@ -142,7 +143,7 @@ export function Table(props: TableProps) {
   const oppLands = useMemo(() => (plan ? plan.cards.filter((c) => c.seat !== me).map((c) => c.land) : []), [plan, me]);
   const deckCentred = v.phase === 'deal' || dealing;
 
-  // The opponent's dry is laid on the table for a moment, so it is seen before the trick goes on.
+  // The opponent's dry is set aside on the table and play waits a moment, so it is seen before the trick goes on.
   const oppDry = evSeq !== firstSeq.current ? props.events?.list.find((e) => e.type === 'dryDeclared' && e.seat === opp) : undefined;
   const [dryShown, setDryShown] = useState(-1);
   const showDry = !!oppDry && dryShown !== evSeq && !!v.opponentDry && v.phase === 'play';
@@ -300,6 +301,13 @@ export function Table(props: TableProps) {
 
   const oppDryRemaining = v.opponentDry ? (v.opponentDry.exposed ? 1 : 0) + v.opponentDry.hidden : 0;
   const oppHandBacks = Math.max(0, v.handCounts[opp] - oppDryRemaining);
+  // Where the opponent's newest card on the table came from: their set-aside dry (it got smaller) or their hand.
+  const prevBench = useRef<{ count: number; exposed: CardId | null }>({ count: 0, exposed: null });
+  const playedFromBench = oppDryRemaining < prevBench.current.count;
+  const shownCardPlayed = playedFromBench && !!centre[opp] && centre[opp] === prevBench.current.exposed;
+  useEffect(() => {
+    prevBench.current = { count: oppDryRemaining, exposed: v.opponentDry?.exposed ?? null };
+  });
 
   const firstDealer = other(v.starter);
   const status = (() => {
@@ -425,30 +433,30 @@ export function Table(props: TableProps) {
         {/* table */}
         <div className="tb-felt-wrap">
           <div ref={tableRef} className="tb-felt" data-live={dragEnabled} aria-label="Table">
-            <div className={`tb-slots transition-opacity duration-300 ${deckCentred || showDry ? 'opacity-0' : 'opacity-100'}`}>
+            <div className={`tb-slots transition-opacity duration-300 ${deckCentred ? 'opacity-0' : 'opacity-100'}`}>
               <div ref={oppSlotRef} className="tb-slot" style={{ zIndex: 1 }}>
-                {/* The opponent's dry stays on the table, beside their side of the trick, until it is played. */}
-                {v.opponentDry && oppDryRemaining > 0 && !showDry && (
-                  <div className="tb-bench-dry" aria-label={`${names[1]}'s dry`}>
-                    <span className="label text-gold">Dry</span>
-                    <div className="flex">
-                      {/* The shown card lies on top; the hidden ones are tucked under it. */}
-                      {v.opponentDry.exposed && (
-                        <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} size="small" style={{ zIndex: 4 }} />
-                      )}
-                      {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
-                        <CardView
-                          key={`od${i}`}
-                          card={null}
-                          size="small"
-                          style={{ zIndex: 3 - i, marginLeft: v.opponentDry!.exposed || i > 0 ? 'calc(var(--card-w) * -0.55)' : 0 }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {/* The opponent's dry is set aside on the table, beside their side of the trick, until it is played. */}
+                <div ref={benchRef} className={`tb-bench-dry ${showDry ? 'is-new' : ''}`} aria-label={v.opponentDry ? `${names[1]}'s dry` : undefined}>
+                  {v.opponentDry && oppDryRemaining > 0 && (
+                    <BenchDry
+                      key={`bd${v.round}-${v.opponentDry.count}-${v.opponentDry.exposed ?? ''}`}
+                      exposed={v.opponentDry.exposed}
+                      hidden={v.opponentDry.hidden}
+                      fresh={showDry}
+                      handRef={oppHandRef}
+                      lid={lid}
+                      reduced={reduced}
+                    />
+                  )}
+                </div>
                 {centre[opp] ? (
-                  <TableCard card={centre[opp]!} layoutId={lid(centre[opp]!)} oppHandRef={oppHandRef} slotRef={oppSlotRef} reduced={reduced} />
+                  <TableCard
+                    card={centre[opp]!}
+                    layoutId={lid(centre[opp]!)}
+                    originRef={playedFromBench ? benchRef : oppHandRef}
+                    slotRef={oppSlotRef}
+                    reduced={reduced || shownCardPlayed}
+                  />
                 ) : (
                   <Slot />
                 )}
@@ -459,31 +467,6 @@ export function Table(props: TableProps) {
             </div>
             {/* the stock: beside the play, or in the middle while it is shuffled and dealt */}
             <div className="tb-deck">{!deckCentred && deckCount > 0 && <DeckStack count={deckCount} />}</div>
-            {showDry && v.opponentDry && (
-              <div className="tb-deck-centre tb-announce">
-                <motion.div
-                  className="flex flex-col items-center gap-2"
-                  initial={reduced ? false : { opacity: 0, y: -16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, ease: 'easeOut' }}
-                >
-                  <span className="label text-gold">Dry</span>
-                  <div className="flex">
-                    {v.opponentDry.exposed && <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} />}
-                    {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
-                      <CardView
-                        key={`ad${i}`}
-                        card={null}
-                        initial={reduced ? false : { opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: 0.12 * (i + 1), duration: 0.25 }}
-                        style={{ marginLeft: 'calc(var(--card-w) * -0.55)' }}
-                      />
-                    ))}
-                  </div>
-                </motion.div>
-              </div>
-            )}
             {deckCentred && (
               <div className="tb-deck-centre">
                 <div ref={deckAnchorRef} className="tb-deck-anchor" aria-hidden />
@@ -685,23 +668,117 @@ function Slot({ glow }: { glow?: boolean }) {
 }
 
 /** Opponent card: flies from their hand, flips and lands. */
+/**
+ * The opponent's dry, set aside: the first card face up for everyone to see, the rest face down under it. When it is
+ * declared (`fresh`), the cards travel there from the opponent's hand, the first one turning over.
+ */
+function BenchDry({
+  exposed,
+  hidden,
+  fresh,
+  handRef,
+  lid,
+  reduced,
+}: {
+  exposed: CardId | null;
+  hidden: number;
+  fresh: boolean;
+  handRef: RefObject<HTMLDivElement | null>;
+  lid: (c: CardId) => string;
+  reduced: boolean;
+}) {
+  // Decided once, when the dry appears: later renders (cards being played from it) do not travel again.
+  const [travel] = useState(fresh && !reduced);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <span className="label text-gold">Dry</span>
+      <div className="flex" style={{ perspective: 800 }}>
+        {exposed && <BenchCard card={exposed} layoutId={lid(exposed)} handRef={handRef} travel={travel} delay={0} style={{ zIndex: 4 }} />}
+        {Array.from({ length: hidden }, (_, i) => (
+          <BenchCard
+            key={`od${i}`}
+            card={null}
+            handRef={handRef}
+            travel={travel}
+            delay={0.12 * (i + (exposed ? 1 : 0))}
+            style={{ zIndex: 3 - i, marginLeft: exposed || i > 0 ? 'calc(var(--card-w) * -0.55)' : 0 }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One card of a set-aside dry. With `travel`, it flies in from the opponent's hand (a shown card turns over). */
+function BenchCard({
+  card,
+  layoutId,
+  handRef,
+  travel,
+  delay,
+  style,
+}: {
+  card: CardId | null;
+  layoutId?: string;
+  handRef: RefObject<HTMLDivElement | null>;
+  travel: boolean;
+  delay: number;
+  style: CSSProperties;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const scale = useMotionValue(1);
+  const rotateY = useMotionValue(0);
+  const opacity = useMotionValue(travel ? 0 : 1);
+  useLayoutEffect(() => {
+    if (!travel || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    const h = handRef.current?.getBoundingClientRect();
+    x.set(h ? h.left + h.width / 2 - (r.left + r.width / 2) : 0);
+    y.set(h ? h.top + h.height / 2 - (r.top + r.height / 2) : -30);
+    scale.set(0.8);
+    if (card) rotateY.set(180);
+    const move = { duration: 0.7, delay, ease: [0.25, 0.7, 0.25, 1] as const };
+    const runs = [
+      animate(x, 0, move),
+      animate(y, 0, move),
+      animate(scale, 1, move),
+      animate(rotateY, 0, move),
+      animate(opacity, 1, { duration: 0.15, delay }),
+    ];
+    return () => runs.forEach((a) => a.stop());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The flight is on a wrapper: the card's own transform belongs to its layout id (it later moves to the trick).
+  return (
+    <motion.div ref={ref} style={{ ...style, position: 'relative', x, y, scale, opacity }}>
+      <CardView layoutId={layoutId} card={card} style={{ rotateY }} />
+    </motion.div>
+  );
+}
+
+/**
+ * The opponent's card arriving on the table: it flies from where it was (their hand, or their set-aside dry) and turns
+ * face up. `still`: no flight of its own (reduced motion, or a shown dry card that moves there by its layout id).
+ */
 function TableCard({
   card,
   layoutId,
-  oppHandRef,
+  originRef,
   slotRef,
-  reduced,
+  reduced: still,
 }: {
   card: CardId;
   layoutId: string;
-  oppHandRef: RefObject<HTMLDivElement | null>;
+  originRef: RefObject<HTMLDivElement | null>;
   slotRef: RefObject<HTMLDivElement | null>;
   reduced: boolean;
 }) {
   const [from] = useState(() => {
-    const h = oppHandRef.current?.getBoundingClientRect();
+    const h = originRef.current?.getBoundingClientRect();
     const s = slotRef.current?.getBoundingClientRect();
-    if (!h || !s || reduced) return null;
+    if (!h || !s || still) return null;
     return { x: h.left + h.width / 2 - (s.left + s.width / 2), y: h.top + h.height / 2 - (s.top + s.height / 2) };
   });
   return (
