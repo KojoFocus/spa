@@ -7,7 +7,7 @@ import { validDryOrder } from '../../engine/scoring';
 import { other, type Action, type GameEvent, type OgbanEvidence, type RoundResult, type Seat, type TrickRecord } from '../../engine/types';
 import type { PlayerView } from '../../engine/view';
 import { reducedMotion } from '../lib/prefs';
-import { play as playSound, vibrate } from '../lib/sound';
+import { play as playSound, preloadSounds, vibrate } from '../lib/sound';
 import { CardView } from './CardView';
 import { MatchEnd } from './MatchEnd';
 import { Sheet } from './ui';
@@ -98,6 +98,8 @@ export function Table(props: TableProps) {
   const [mode, setMode] = useState<'idle' | 'dry' | 'exchange'>('idle');
   const [picks, setPicks] = useState<CardId[]>([]);
   const [dryHint, setDryHint] = useState(false);
+  // Card recordings load while the table appears, so the first card played already sounds real.
+  useEffect(() => preloadSounds(), []);
   const [raised, setRaised] = useState<CardId | null>(null);
   // Number of completed tricks already shown sliding to the pile, per round.
   const [ack, setAck] = useState({ round: v.round, tricks: v.tricks.length });
@@ -418,19 +420,6 @@ export function Table(props: TableProps) {
               ))}
             </AnimatePresence>
           </div>
-          <div className="tb-dry">
-            {v.opponentDry && oppDryRemaining > 0 && !showDry && (
-              <div className="flex flex-col items-center gap-1">
-                <span className="label text-gold">Dry</span>
-                <div className="flex">
-                  {v.opponentDry.exposed && <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} size="small" />}
-                  {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
-                    <CardView key={`od${i}`} card={null} size="small" style={{ marginLeft: 'calc(var(--card-w) * -0.5)' }} />
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
         </section>
 
         {/* table */}
@@ -438,6 +427,26 @@ export function Table(props: TableProps) {
           <div ref={tableRef} className="tb-felt" data-live={dragEnabled} aria-label="Table">
             <div className={`tb-slots transition-opacity duration-300 ${deckCentred || showDry ? 'opacity-0' : 'opacity-100'}`}>
               <div ref={oppSlotRef} className="tb-slot" style={{ zIndex: 1 }}>
+                {/* The opponent's dry stays on the table, beside their side of the trick, until it is played. */}
+                {v.opponentDry && oppDryRemaining > 0 && !showDry && (
+                  <div className="tb-bench-dry" aria-label={`${names[1]}'s dry`}>
+                    <span className="label text-gold">Dry</span>
+                    <div className="flex">
+                      {/* The shown card lies on top; the hidden ones are tucked under it. */}
+                      {v.opponentDry.exposed && (
+                        <CardView layoutId={lid(v.opponentDry.exposed)} card={v.opponentDry.exposed} size="small" style={{ zIndex: 4 }} />
+                      )}
+                      {Array.from({ length: v.opponentDry.hidden }, (_, i) => (
+                        <CardView
+                          key={`od${i}`}
+                          card={null}
+                          size="small"
+                          style={{ zIndex: 3 - i, marginLeft: v.opponentDry!.exposed || i > 0 ? 'calc(var(--card-w) * -0.55)' : 0 }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {centre[opp] ? (
                   <TableCard card={centre[opp]!} layoutId={lid(centre[opp]!)} oppHandRef={oppHandRef} slotRef={oppSlotRef} reduced={reduced} />
                 ) : (

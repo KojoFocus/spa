@@ -1,10 +1,11 @@
 import { getPrefs } from './prefs';
 
 /**
- * Card-table sounds, made on the fly with Web Audio (no audio files to download): a card slapped on a wooden table,
- * a harder slam for the last card of a round, a riffle shuffle, a flick for every dealt card and a sweep when a trick
- * is gathered. Each one is filtered noise shaped like the real thing, a little table resonance and a short room, with
- * small random variations so repeats never sound identical. Everything respects the sound preference.
+ * Card-table sounds. A played card and a dealt card are real recordings (Kenney's Casino Audio, CC0, in
+ * public/sounds), a few short takes picked at random and varied slightly so repeats never sound identical. The riffle,
+ * the sweep of a trick and the knocks are made on the fly with Web Audio: filtered noise shaped like the real thing,
+ * a little table resonance and a short room. Until the recordings have loaded (or if they cannot), the made sounds
+ * stand in for them. Everything respects the sound preference.
  */
 export type SoundName = 'slap' | 'slam' | 'lay' | 'riffle' | 'deal' | 'sweep' | 'select' | 'dry' | 'ogban' | 'error' | 'victory';
 
@@ -29,6 +30,7 @@ function getBus(): Bus | null {
     const out = ctx.createGain();
     out.gain.value = 0.55;
     out.connect(ctx.destination);
+    preloadSounds();
     // A small, dark room: what turns a click into a card on a table.
     const room = ctx.createGain();
     room.gain.value = 0.22;
@@ -60,6 +62,66 @@ function impulse(ctx: AudioContext, seconds: number, decay: number): AudioBuffer
 }
 
 const vary = (x: number, amount = 0.1) => x * (1 + (Math.random() * 2 - 1) * amount);
+
+// ------------------------------------------------------------------ recordings
+
+const SAMPLE_FILES = {
+  /** A card laid on a table. */
+  place: ['card-place-1', 'card-place-2', 'card-place-3', 'card-place-4'],
+  /** A card sliding off the deck. */
+  slide: ['card-slide-1', 'card-slide-2', 'card-slide-3'],
+} as const;
+type SampleSet = keyof typeof SAMPLE_FILES;
+/** Each take starts this long before its hit, so the hit can land on the beat. */
+const SAMPLE_LEAD = 0.012;
+const samples: Partial<Record<SampleSet, AudioBuffer[]>> = {};
+const lastTake: Partial<Record<SampleSet, number>> = {};
+let preloading = false;
+
+/** Fetches and decodes the recordings once. Safe to call early: decoding needs no user gesture. */
+export function preloadSounds() {
+  if (preloading || typeof window === 'undefined' || typeof fetch === 'undefined' || typeof OfflineAudioContext === 'undefined') return;
+  preloading = true;
+  const decoder = new OfflineAudioContext(1, 1, 44100);
+  for (const [set, files] of Object.entries(SAMPLE_FILES) as [SampleSet, readonly string[]][]) {
+    Promise.all(
+      files.map((f) =>
+        fetch(`/sounds/${f}.wav`)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+          .then((a) => decoder.decodeAudioData(a)),
+      ),
+    )
+      .then((bufs) => {
+        samples[set] = bufs;
+      })
+      .catch(() => undefined); // the made sounds stay in use
+  }
+}
+
+/** Plays one take of a recording, its hit at `at`. Returns false when the recordings are not ready. */
+function take(b: Bus, at: number, set: SampleSet, gain: number, o: { rate?: number; pan?: number } = {}): boolean {
+  const bufs = samples[set];
+  if (!bufs?.length) return false;
+  let i = Math.floor(Math.random() * bufs.length);
+  if (bufs.length > 1 && i === lastTake[set]) i = (i + 1) % bufs.length;
+  lastTake[set] = i;
+  const { ctx } = b;
+  const src = ctx.createBufferSource();
+  src.buffer = bufs[i];
+  const rate = vary(o.rate ?? 1, 0.04);
+  src.playbackRate.value = rate;
+  // Below the card's sound there is only handling rumble.
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 90;
+  const g = ctx.createGain();
+  g.gain.value = vary(gain, 0.1);
+  src.connect(hp).connect(g);
+  // The recordings carry their own room: only a touch of ours.
+  route(b, g, 0.06, o.pan ?? 0);
+  src.start(Math.max(ctx.currentTime, at - SAMPLE_LEAD / rate));
+  return true;
+}
 
 function route(b: Bus, node: AudioNode, wet: number, pan: number) {
   let last = node;
@@ -248,23 +310,24 @@ export function play(name: SoundName, delay = 0) {
   const t = b.ctx.currentTime + 0.005 + Math.max(0, delay);
   switch (name) {
     case 'slap':
-      slap(b, t, vary(0.55, 0.15));
+      if (!take(b, t, 'place', 0.5)) slap(b, t, vary(0.55, 0.15));
       break;
     case 'slam':
       // The last card is brought down hard, the hand hitting the table with it.
+      if (take(b, t, 'place', 0.85, { rate: 0.93 })) break;
       slap(b, t, 1);
       hit(b, t + 0.004, { gain: 0.3, tau: 0.012, hp: 120, bp: 650, q: 0.5, lp: 3000, wet: 0.4 });
       knock(b, t + 0.004, 0.22, TABLE_DEEP, 0.5);
       break;
     case 'lay':
       // A card put down gently, as when showing what was played.
-      slap(b, t, 0.22);
+      if (!take(b, t, 'place', 0.3, { rate: 1.03 })) slap(b, t, 0.22);
       break;
     case 'riffle':
       riffle(b, t);
       break;
     case 'deal':
-      flick(b, t);
+      if (!take(b, t, 'slide', 0.32, { pan: vary(0.1, 1) })) flick(b, t);
       break;
     case 'sweep':
       // Two cards gathered and slid to the side.
@@ -276,8 +339,11 @@ export function play(name: SoundName, delay = 0) {
       break;
     case 'dry':
       // Cards laid down one after another.
-      slap(b, t, 0.3);
-      slap(b, t + 0.11, 0.25);
+      if (take(b, t, 'place', 0.45)) take(b, t + 0.12, 'place', 0.38);
+      else {
+        slap(b, t, 0.3);
+        slap(b, t + 0.11, 0.25);
+      }
       break;
     case 'ogban':
       // Knuckles on the table.

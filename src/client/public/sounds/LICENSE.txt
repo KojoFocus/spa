@@ -1,0 +1,8 @@
+card-place-*.wav and card-slide-*.wav
+
+From Casino Audio (1.1) by Kenney Vleugels (www.kenney.nl), trimmed and normalised for SPA.
+
+License: Creative Commons Zero (CC0)
+http://creativecommons.org/publicdomain/zero/1.0/
+
+The assets may be used in personal and commercial projects. Credit is not required.

@@ -64,8 +64,8 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | Resume a solo match after reload; pause, home, resign | ✅ resume, 👁 menu |  |
 | Opponent card flight and flip; trick slides to the pile; earlier rounds face down; summary after the last trick | 👁 | screenshots |
 | Stock on the table; riffle shuffle and 3-3-2-2 deal shown to both players, own cards turn over as they land | ✅ opening, 👁 frames | `e2e/solo.spec.ts`; frame captures at three sizes |
-| Card-table sounds (slap, last-card slam, riffle, deal flick, trick sweep, knock for Ogban), made with Web Audio | 👁 | rendered offline and measured (no clipping; card hit centred near 1.7 kHz, gone in about 35 ms, no pitched tones); listening test pending |
-| Opponent's dry laid on the table and announced before the trick goes on; against the computer, the player's lead waits while it decides | 👁 | frame captures of a crafted save |
+| Card-table sounds: a played card (and the last-card slam) and a dealt card are real recordings (Kenney's Casino Audio, CC0, `src/client/public/sounds`); the riffle, trick sweep and Ogban knock are made with Web Audio, which also stands in until the recordings load | 👁 | rendered offline and measured (levels match the made sounds; no clipping); listening test pending |
+| Opponent's dry announced in the middle of the table before the trick goes on, then kept on the table beside their side of the trick until played; against the computer, the player's lead waits while it decides | 👁 | frame captures of crafted saves at six screen sizes (no overlap with the deck or the played pile) |
 | Ogban replay: the trick not followed and the later card of that suit, with Replay | ✅ | `ogban.test.ts` (evidence), `e2e/solo.spec.ts` |
 | Dry UI (ordered selection, exposure, withdraw, dried cards draggable) | ✅ declare and withdraw, 👁 the rest | e2e |
 | Ogban sheet (+3/−3), unproven claim refused | ✅ | e2e |

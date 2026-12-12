@@ -401,10 +401,6 @@ button:disabled {
   align-items: flex-start;
   min-height: calc(var(--cw) * 0.6 * 1.42);
 }
-.tb-opp > .tb-dry {
-  grid-area: dry;
-  justify-self: start;
-}
 
 .tb-felt-wrap {
   display: flex;
@@ -444,10 +440,23 @@ button:disabled {
   gap: 8px;
 }
 .tb-slot {
+  position: relative;
   display: grid;
   place-items: center;
   width: var(--card-w);
   height: calc(var(--card-w) * 1.42);
+}
+/* The opponent's dry, laid on the table beside their side of the trick. */
+.tb-bench-dry {
+  --card-w: calc(var(--cw) * 0.6);
+  position: absolute;
+  top: 0;
+  right: calc(100% + 14px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
 }
 .tb-pile {
   position: absolute;
@@ -464,15 +473,17 @@ button:disabled {
   display: flex;
   gap: 2px;
 }
-/* The stock rests at the left of the table and moves to the middle to be shuffled and dealt. */
+/*
+ * The stock rests at the left of the table, beside the player's side of the trick (the opponent's dry sits beside
+ * theirs), and moves to the middle to be shuffled and dealt.
+ */
 .tb-deck {
   --card-w: calc(var(--cw) * 0.6);
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: calc(50% + 12px);
   left: 16px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   pointer-events: none;
 }
 .tb-deck-centre {
@@ -589,7 +600,10 @@ button:disabled {
     margin-top: calc(var(--tw) * 0.3);
   }
   .tb-deck {
+    top: 0;
+    bottom: 0;
     left: clamp(28px, 6%, 64px);
+    align-items: center;
   }
   .tb-pile {
     top: 0;
