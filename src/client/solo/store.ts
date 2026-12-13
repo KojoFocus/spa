@@ -1,11 +1,12 @@
 import type { BotMemory, Difficulty } from '../../ai/bot';
 import { newBotMemory } from '../../ai/bot';
-import { adoptRules, applyAction, createMatch, LEGACY_RULES, type MatchState } from '../../engine';
+import { CURRENT_RULESET, replayUnder, rulesSteps, type MatchState, type RulesMarks } from '../../engine';
 import type { Action } from '../../engine/types';
 import { api } from '../lib/api';
 import { ensureSession } from '../lib/session';
 
-export interface SoloSave {
+/** Saves keep the rules they were played under (`RulesMarks`), so a rule change never alters earlier scores. */
+export interface SoloSave extends RulesMarks {
   v: 2;
   id: string;
   seed: number;
@@ -18,10 +19,6 @@ export interface SoloSave {
   finishedAt?: number;
   /** `dealer`: the match opened with the first dealer shuffling and dealing. Older saves were dealt at once. */
   opening?: 'dealer';
-  /** `2`: only sixes and sevens can be dried. Older saves allowed any card. */
-  ruleset?: 2;
-  /** A match begun when any card could be dried: the action index from which only sixes and sevens can be. */
-  rulesFrom?: number;
 }
 
 /**
@@ -29,15 +26,7 @@ export interface SoloSave {
  * `actions` defaults to the whole log.
  */
 export function replaySolo(s: SoloSave, actions: readonly Action[] = s.actions): MatchState {
-  const current = s.ruleset === 2;
-  const from = current ? (s.rulesFrom ?? 0) : 0;
-  let state = createMatch({ target: s.target, seed: s.seed, opening: s.opening ?? 'dealt', rules: current && !from ? undefined : LEGACY_RULES }).state;
-  actions.forEach((a, i) => {
-    if (from && i === from) state = adoptRules(state);
-    state = applyAction(state, a).state;
-  });
-  if (from && actions.length <= from) state = adoptRules(state);
-  return state;
+  return replayUnder({ target: s.target, seed: s.seed, opening: s.opening ?? 'dealt' }, actions, rulesSteps(s)).state;
 }
 
 const CURRENT = 'spa.solo.current';
@@ -69,7 +58,7 @@ export function newSoloSave(target: number, difficulty: Difficulty, myName: stri
     names: [myName || 'You', BOT_NAMES[difficulty]],
     startedAt: Date.now(),
     opening: 'dealer',
-    ruleset: 2,
+    ruleset: CURRENT_RULESET,
   };
 }
 
@@ -79,20 +68,15 @@ export function loadSolo(): SoloSave | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as SoloSave;
     if (s.v !== 2) return null;
-    // A match begun under the older rules moves to the current ones: from the start if nothing in it breaks them,
-    // otherwise from the next action.
-    if (s.ruleset !== 2) {
+    // A match begun under older rules moves to the current ones from its next action: its scores so far stand.
+    if (s.ruleset !== CURRENT_RULESET) {
       try {
-        replaySolo({ ...s, ruleset: 2 });
-        s.ruleset = 2;
+        replaySolo(s);
+        s.rulesLog = [...rulesSteps(s), { from: s.actions.length, ruleset: CURRENT_RULESET }];
+        s.ruleset = CURRENT_RULESET;
+        delete s.rulesFrom;
       } catch {
-        try {
-          replaySolo(s);
-          s.ruleset = 2;
-          s.rulesFrom = s.actions.length;
-        } catch {
-          /* an unreadable log: leave it as it is */
-        }
+        /* an unreadable log: leave it as it is */
       }
     }
     return s;
@@ -142,6 +126,7 @@ export async function flushResults() {
             opening: s.opening,
             ruleset: s.ruleset,
             rulesFrom: s.rulesFrom,
+            rulesLog: s.rulesLog,
             difficulty: s.difficulty,
             actions: s.actions,
             opponentName: s.names[1],

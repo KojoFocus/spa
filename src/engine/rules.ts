@@ -11,6 +11,11 @@ export interface RuleConfig {
   lowCardChainLength: number;
   /** Chained tricks must be won with the same rank as the final trick (6s with 6s, 7s with 7s). Owner: true. Prototype: false. */
   lowCardChainSameRank: boolean;
+  /**
+   * A 7 that cuts a led 6 counts like any other card: 1 point in the final trick, nothing before it, never doubled by a
+   * dry, and a run of low cards stops there. Owner: true. Prototype: false (it added 1 point to a chain or a dry).
+   */
+  cutSevenPlain: boolean;
   /** Whether dried cards must be played in the declared order. Owner and prototype: false. */
   dryStrictOrder: boolean;
   /** Only sixes and sevens may be dried. Owner: true. Prototype: false (any card). */
@@ -35,6 +40,7 @@ export const DEFAULT_RULES: RuleConfig = {
   cardsPerRound: 10,
   lowCardChainLength: 5,
   lowCardChainSameRank: true,
+  cutSevenPlain: true,
   dryStrictOrder: false,
   dryLowCardsOnly: true,
   dryMultiplier: 2,
@@ -55,6 +61,7 @@ export function resolveRules(partial?: Partial<RuleConfig>): RuleConfig {
   const r = { ...DEFAULT_RULES, ...(partial ?? {}) };
   r.lowCardChainLength = Math.max(1, Math.min(5, Math.floor(r.lowCardChainLength)));
   r.lowCardChainSameRank = r.lowCardChainSameRank !== false;
+  r.cutSevenPlain = r.cutSevenPlain !== false;
   r.dryLowCardsOnly = r.dryLowCardsOnly !== false;
   r.dryMultiplier = Math.max(1, Math.min(10, Math.floor(r.dryMultiplier)));
   r.ogbanPenalty = Math.max(0, Math.floor(r.ogbanPenalty));

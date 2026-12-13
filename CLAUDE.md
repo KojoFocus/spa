@@ -39,7 +39,7 @@ Local development needs no external services. Without `DATABASE_URL`, the server
 - The engine throws `RuleError` (with a `code`) for rejected actions. Callers turn it into user-facing messages.
 - Never use `Math.random` in the engine. Use `state.rng` via `src/engine/rng.ts`. The client and AI may use `Math.random`.
 - Do not show hidden information in UI affordances. For example, the Ogban button is always available during play and review; never enable it only when a claim is valid.
-- Rule changes: update `docs/RULES.md`, `src/engine/rules.ts` and the tests together. Mark unconfirmed rules `[unconfirmed]`.
+- Rule changes: update `docs/RULES.md`, `src/engine/rules.ts` and the tests together. Mark unconfirmed rules `[unconfirmed]`. If a change affects scoring or which actions are legal, add a version to `src/engine/rulesets.ts` and to `predatesCurrentRules`, so matches in progress and solo logs keep the scores they were played under.
 - UI: minimal and premium. Use the colours in `src/client/styles.css` (felt `#182e29`, cream `#f5f0e5`, gold `#e8c279`). Avoid extra headings, badges and copy. Use context-sensitive controls, and honour `prefers-reduced-motion` and the sound setting.
 - Tests: rules go in `tests/engine/*.test.ts`. A feature is "done" only when it is covered by a test or verified end-to-end. Track status in `docs/PROGRESS.md`.
 
@@ -48,7 +48,7 @@ Local development needs no external services. Without `DATABASE_URL`, the server
 - 35-card deck (6 to A in four suits, no A♠). A > K > … > 6. No trumps; only a higher card of the led suit wins.
 - Five cards each. The dealer deals 3 to the opponent, 3 to themselves, 2 to the opponent, 2 to themselves. The round winner shuffles and deals the next round (the engine rejects `next`/`shuffle` from anyone else); the loser (`state.starter`) leads it. The first dealer is random and, with `opening: 'dealer'` (rooms and new solo matches), shuffles and deals round 1 from the `deal` phase. The trick winner leads.
 - Following suit is required but **not enforced** (Ogban). An off-suit card cannot win. The winner of trick 5 wins the round.
-- Final-trick points: 6 = 3, 7 = 2 (7 cutting a 6 = 1), otherwise 1. Earlier consecutive wins with the same low rank add their points (6, 6, 6 = 9); a mixed 6 and 7 counts only the most recent.
+- Final-trick points: 6 = 3, 7 = 2 (7 cutting a 6 = 1), otherwise 1. Earlier consecutive wins with the same low rank add their points (6, 6, 6 = 9); a mixed 6 and 7 counts only the most recent. A 7 that cuts a 6 is like any other card anywhere, dried or not: no reward, and the run stops there.
 - Dry: before a trick begins, declare ordered sixes and sevens (only 6s and 7s can be dried; first card exposed, the rest hidden, no same suit back to back). It succeeds if the last N tricks are won with those cards, in any order, and each card's points are then doubled (chain tricks before the dry add their points undoubled). A failed dry carries no penalty.
 - Ogban: an off-suit play while holding the led suit, proven when that suit is played later in the round. The opponent claims during play or at round review and chooses +3 to themselves or −3 to the offender. The round ends; the claimant deals and the offender leads the next one. A claim without proof is refused, with no penalty. Negative scores are allowed.
 - Exchanges (before play, stock ≥ 2): No Ten (all cards < 10; the player who did not deal picks two, blind when it is the opponent) and Same Suit (the opponent picks two blind). Both are repeatable.

@@ -71,8 +71,9 @@ export function decide(view: PlayerView, level: Difficulty, memory: BotMemory, r
 
   const k = buildKnowledge(view, p.memory);
   const trickEmpty = view.trick.cards.every((c) => c === null);
-  // 2. Dry: decided before the trick begins (also when the opponent is about to lead).
-  if (trickEmpty && !view.myDry) {
+  // 2. Dry: decided once, before the first trick of the round (also when the opponent is about to lead), so a dry
+  //    is on the table for the whole round. Never later.
+  if (trickEmpty && !view.myDry && view.tricks.length === 0) {
     const dry = p.samples ? searchDry(view, k, p, rnd) : heuristicDry(view, k, level, rnd);
     if (dry) return { action: { type: 'dry', seat: me, cards: dry }, why: 'dry' };
   }
@@ -151,13 +152,16 @@ function beatRisk(card: CardId, k: Knowledge): number {
 
 const finalPoints = (c: CardId) => (rank(c) === 6 ? 3 : rank(c) === 7 ? 2 : 1);
 
-/** The card the bot plans to lead in the final trick: the best expected final-trick value (Intermediate). */
-function planCloser(hand: CardId[], k: Knowledge): CardId | null {
+/**
+ * The card the bot plans to lead in the final trick: the best expected final-trick value (Intermediate). A dried card
+ * is worth double there.
+ */
+function planCloser(hand: CardId[], k: Knowledge, dried: CardId[] = []): CardId | null {
   if (hand.length < 2) return null;
   let best: CardId | null = null;
   let bestValue = -Infinity;
   for (const c of hand) {
-    const value = finalPoints(c) * (1 - beatRisk(c, k));
+    const value = finalPoints(c) * (dried.includes(c) ? 2 : 1) * (1 - beatRisk(c, k));
     if (value > bestValue) {
       bestValue = value;
       best = c;
@@ -179,46 +183,47 @@ function heuristicPlay(v: PlayerView, k: Knowledge, level: Difficulty, rnd: () =
     return lowest(hand.filter((c) => suit(c) !== suit(led)));
   }
   if (rnd() < p.noise) return legal[Math.floor(rnd() * legal.length)];
-  // Keep dried cards for the end where possible.
-  const free = legal.filter((c) => !dried.includes(c));
-  const options = free.length && hand.length > dried.length ? free : legal;
   if (level === 'beginner') {
+    // Keep dried cards for the end where possible.
+    const free = legal.filter((c) => !dried.includes(c));
+    const options = free.length && hand.length > dried.length ? free : legal;
     if (!led) return highest(options);
     const wins = options.filter((c) => suit(c) === suit(led) && rank(c) > rank(led));
     return wins.length ? lowest(wins) : lowest(options);
   }
-  // Intermediate: hold a planned closer for trick 5 and keep the lead going into it.
-  const closer = dried[0] ?? planCloser(hand, k);
-  const notCloser = options.filter((c) => c !== closer);
-  const pool = notCloser.length && hand.length > 1 ? notCloser : options;
+  // Intermediate: hold a planned closer for trick 5 and keep the lead going into it. A dried card is worth double as
+  // the closer; when it no longer looks like the best one, it may be given up (a failed dry costs nothing).
+  const closer = planCloser(hand, k, dried);
+  const notCloser = legal.filter((c) => c !== closer);
+  const pool = notCloser.length && hand.length > 1 ? notCloser : legal;
+  // Other things equal, a dried card stays back.
+  const keepDry = (cs: CardId[]) => {
+    const rest = cs.filter((c) => !dried.includes(c));
+    return rest.length ? rest : cs;
+  };
   if (!led) {
     // Lead a card the opponent cannot beat if there is one; otherwise the strongest card, to keep control.
-    const safe = pool.filter((c) => higherUnknown(k, c) === 0);
+    const leads = keepDry(pool);
+    const safe = leads.filter((c) => higherUnknown(k, c) === 0);
     if (safe.length) return highest(safe);
-    return pool.reduce((a, b) => (beatRisk(b, k) < beatRisk(a, k) || (beatRisk(b, k) === beatRisk(a, k) && rank(b) > rank(a)) ? b : a));
+    return leads.reduce((a, b) => (beatRisk(b, k) < beatRisk(a, k) || (beatRisk(b, k) === beatRisk(a, k) && rank(b) > rank(a)) ? b : a));
   }
   const wins = pool.filter((c) => suit(c) === suit(led) && rank(c) > rank(led));
-  if (wins.length) return lowest(wins);
+  if (wins.length) return lowest(keepDry(wins));
   // Cannot win without the closer: in trick 4 the lead matters more than the closer only if the closer is weak.
   if (trickNo === 3 && closer && suit(closer) === suit(led) && rank(closer) > rank(led) && finalPoints(closer) === 1) return closer;
   // Shed the least useful card: never the closer, prefer a lone low card of a suit we cannot control.
-  return pool.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+  return keepDry(pool).reduce((a, b) => (rank(b) < rank(a) ? b : a));
 }
 
+/** Before the first trick: dry one six or seven to finish the round with. A failed dry costs nothing. */
 function heuristicDry(v: PlayerView, k: Knowledge, level: Difficulty, rnd: () => number): CardId[] | null {
-  const me = v.seat;
-  const hand = v.hand;
-  if (hand.length > 2 || !hand.length) return null;
-  const leading = v.trick.leader === me;
-  if (level === 'beginner') {
-    if (hand.length === 1 && leading && rank(hand[0]) <= 7 && rnd() < 0.6) return hand.slice();
-    return null;
-  }
-  // Intermediate: dry while leading when the remaining cards are unlikely to be beaten.
-  if (!leading || !hand.every((c) => canDryCard(rank(c), v.rules))) return null;
-  if (hand.length === 1) return beatRisk(hand[0], k) < 0.3 ? hand.slice() : null;
-  if (hand.every((c) => higherUnknown(k, c) === 0) || (hand.every((c) => beatRisk(c, k) < 0.15) && rnd() < 0.7)) return arrangeDry(hand);
-  return null;
+  const lows = v.hand.filter((c) => canDryCard(rank(c), v.rules));
+  if (!lows.length) return null;
+  if (level === 'beginner') return rnd() < 0.6 ? [lows[Math.floor(rnd() * lows.length)]] : null;
+  // Intermediate: a six before a seven, then the card with the fewest unseen higher cards of its suit.
+  const value = (c: CardId) => finalPoints(c) * 10 - higherUnknown(k, c);
+  return [lows.reduce((a, b) => (value(b) > value(a) ? b : a))];
 }
 
 // ------------------------------------------------------------------ Monte Carlo search (Expert, Master)
@@ -266,7 +271,8 @@ function searchPlay(v: PlayerView, k: Knowledge, p: Profile, rnd: () => number):
   const led = v.trick.leader !== me ? v.trick.cards[v.trick.leader] : null;
   const legal = followMoves(v.hand, led);
   if (legal.length === 1 && !(led && p.tacticalOgban)) return legal[0];
-  const ctx = searchContext(v, p, v.myDry ? 0 : Math.max(0, v.hand.length - 1), canStillDry(v, other(me)));
+  // The bot dries only before the first trick, so it is never credited with a dry it could declare later.
+  const ctx = searchContext(v, p, 0, canStillDry(v, other(me)));
   const candidates = legal.slice();
   // Master may weigh a deliberate Ogban when a non-following card looks far better.
   const offSuit = led && legal.length < v.hand.length ? v.hand.filter((c) => suit(c) !== suit(led)) : [];
@@ -304,30 +310,39 @@ function minimaxAfter(sim: SimState, me: Seat, card: CardId, ctx: SearchContext)
   return minimax({ hands, leader: winner, lead: null, tricks: [...sim.tricks, { leader: sim.leader, cards, winner }], dry: sim.dry }, ctx);
 }
 
+/**
+ * Before the first trick: the best set of sixes and sevens (up to three) to finish the round with, or none. Each set is
+ * weighed against no dry over the same sampled deals, searching the whole round.
+ */
 function searchDry(v: PlayerView, k: Knowledge, p: Profile, rnd: () => number): CardId[] | null {
   const me = v.seat;
-  const hand = v.hand;
-  if (hand.length > 3 || !hand.length) return null;
-  // Declare as late as possible: a dry covering every remaining card, decided now or never.
-  // With a card that cannot be dried still in hand, wait until it has been played.
-  if (!hand.every((c) => canDryCard(rank(c), v.rules))) return null;
-  const exposedFirst = hand.slice().sort((a, b) => rank(b) - rank(a))[0];
-  const order = arrangeDry(hand, exposedFirst) ?? arrangeDry(hand);
-  if (!order) return null;
+  const lows = v.hand.filter((c) => canDryCard(rank(c), v.rules));
+  const candidates: CardId[][] = [];
+  for (let mask = 1; mask < 1 << lows.length; mask++) {
+    const set = lows.filter((_, i) => mask & (1 << i));
+    if (set.length > 3) continue;
+    // The higher card is the one shown.
+    const exposedFirst = set.slice().sort((a, b) => rank(b) - rank(a))[0];
+    const order = arrangeDry(set, exposedFirst) ?? arrangeDry(set);
+    if (order) candidates.push(order);
+  }
+  if (!candidates.length) return null;
   const n = Math.max(8, Math.floor(p.samples / 2));
-  const oppLimit = canStillDry(v, other(me));
-  const ctxDry = searchContext(v, p, 0, oppLimit);
-  const ctxWait = searchContext(v, p, hand.length - 1, oppLimit);
-  let withDry = 0;
+  const ctx = searchContext(v, p, 0, canStillDry(v, other(me)));
   let without = 0;
+  const totals = candidates.map(() => 0);
   for (let i = 0; i < n; i++) {
     const sim = determinise(v, k, p, rnd);
-    without += minimax(sim, ctxWait);
-    const d = sim.dry.slice();
-    d[me] = { cards: order, beforeTrick: v.tricks.length };
-    withDry += minimax({ ...sim, dry: d }, ctxDry);
+    without += minimax(sim, ctx);
+    candidates.forEach((order, j) => {
+      const d = sim.dry.slice();
+      d[me] = { cards: order, beforeTrick: v.tricks.length };
+      totals[j] += minimax({ ...sim, dry: d }, ctx);
+    });
   }
-  // Declaring reveals the first card, so require a clear gain.
-  return withDry / n > without / n + 0.25 ? order : null;
+  let best = 0;
+  for (let j = 1; j < candidates.length; j++) if (totals[j] > totals[best]) best = j;
+  // Declaring shows the first card, so require a clear gain.
+  return totals[best] / n > without / n + 0.25 ? candidates[best] : null;
 }
 

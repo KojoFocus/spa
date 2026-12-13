@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyAction, createMatch, nextDealer, rank, viewFor, type Action, type Seat } from '../../src/engine';
+import { adoptRules, applyAction, createMatch, nextDealer, rank, RULESETS, viewFor, type Action, type Seat } from '../../src/engine';
 import { decide, newBotMemory } from '../../src/ai/bot';
 import type { RoomView } from '../../src/shared/protocol';
 import { eq } from 'drizzle-orm';
@@ -292,16 +292,16 @@ describe('private two-player match', () => {
     b.disconnect();
   }, 60_000);
 
-  it('moves a match stored before the sixes-and-sevens dry rule to it', async () => {
+  it.each([['dryLowCardsOnly', 'cutSevenPlain'], ['cutSevenPlain']])('moves a match stored before a rule existed to it (%s)', async (...missing) => {
     const { a, b, code } = await twoPlayers(30);
     await a.emit('room:start', { code });
     // Make the stored match look as it did before the rule existed.
     const [row] = await srv.database.db.select({ snapshot: rooms.snapshot }).from(rooms).where(eq(rooms.code, code));
     const snap = row.snapshot as { tables: { state: { rules: Record<string, unknown> } }[] };
-    for (const t of snap.tables) delete t.state.rules.dryLowCardsOnly;
+    for (const t of snap.tables) for (const rule of missing) delete t.state.rules[rule];
     await srv.database.db.update(rooms).set({ snapshot: snap }).where(eq(rooms.code, code));
     const v = (await a.view(code)).myTable!.view;
-    expect(v.rules.dryLowCardsOnly).toBe(true);
+    expect(v.rules).toMatchObject({ dryLowCardsOnly: true, cutSevenPlain: true });
     a.disconnect();
     b.disconnect();
   });
@@ -419,7 +419,7 @@ describe('several server instances', () => {
 describe('solo results', () => {
   /** A bot-vs-bot solo log. `highDry`: played under the older rules, with seat 0 drying a card above seven. */
   function soloLog(seed: number, target: number, opening: 'dealt' | 'dealer' = 'dealt', highDry = false) {
-    let s = createMatch({ target, seed, opening, rules: highDry ? { dryLowCardsOnly: false } : undefined }).state;
+    let s = createMatch({ target, seed, opening, rules: highDry ? RULESETS[1] : undefined }).state;
     const actions: Action[] = [];
     let dried = !highDry;
     if (s.phase === 'deal') {
@@ -428,6 +428,9 @@ describe('solo results', () => {
       actions.push(a);
     }
     const mem = [newBotMemory(), newBotMemory()];
+    // With `highDry`, the match moves to the sixes-and-sevens dry (version 2) at the round after the high-card dry, as a
+    // save in progress did when the rule arrived: from then on the computer plays under it.
+    let switchAt = -1;
     while (s.phase !== 'matchEnd') {
       const high = s.hands[0].find((c) => rank(c) > 7);
       if (!dried && s.phase === 'play' && s.trick.cards.every((c) => c === null) && !s.dry[0] && high) {
@@ -435,6 +438,7 @@ describe('solo results', () => {
         s = applyAction(s, a).state;
         actions.push(a);
         dried = true;
+        if (highDry) switchAt = 0;
         continue;
       }
       let acted = false;
@@ -449,11 +453,15 @@ describe('solo results', () => {
       }
       if (!acted) {
         const a: Action = { type: 'next', seat: nextDealer(s.lastResult!), shuffle: s.stock.length < 10 };
+        if (switchAt === 0) {
+          switchAt = actions.length;
+          s = adoptRules(s, RULESETS[2]);
+        }
         s = applyAction(s, a).state;
         actions.push(a);
       }
     }
-    return { state: s, actions };
+    return { state: s, actions, switchAt };
   }
 
   it('verifies the log by replay, stores it once and rejects tampering', async () => {
@@ -493,23 +501,31 @@ describe('solo results', () => {
   it('checks dries against the rules the save was played under', async () => {
     const p = new Player(srv.base, 'Solo');
     await p.guest();
-    const { actions } = soloLog(11, 3, 'dealer', true);
+    const { actions, switchAt } = soloLog(11, 3, 'dealer', true);
     expect(actions.some((a) => a.type === 'dry' && rank(a.cards[0]) > 7)).toBe(true);
     const body = { id: crypto.randomUUID(), seed: 11, target: 3, difficulty: 'beginner', opening: 'dealer', actions, opponentName: 'Ama', startedAt: Date.now() - 60_000, finishedAt: Date.now() };
-    // Under the current rules (sixes and sevens only) the high-card dry is refused.
+    // Under the sixes-and-sevens rule the high-card dry is refused.
     expect((await p.api('/solo/results', { ...body, ruleset: 2 })).status).toBe(422);
     // A save from before the rule (no ruleset) still verifies.
     expect((await p.api('/solo/results', body)).status).toBe(201);
     // Logs played under the current rules verify with the marker.
     const fresh = soloLog(12, 3, 'dealer');
-    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), seed: 12, actions: fresh.actions, ruleset: 2 })).status).toBe(201);
-    // A match that moved to the current rules partway verifies when the high-card dry came before the switch...
-    const dryAt = actions.findIndex((a) => a.type === 'dry');
+    expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), seed: 12, actions: fresh.actions, ruleset: 3 })).status).toBe(201);
+    // A match that moved to the sixes-and-sevens rule partway verifies when the high-card dry came before the switch...
+    const dryAt = actions.findIndex((a) => a.type === 'dry' && rank(a.cards[0]) > 7);
     const nextRound = actions.findIndex((a, i) => i > dryAt && a.type === 'next');
     expect(nextRound).toBeGreaterThan(dryAt);
+    expect(switchAt).toBe(nextRound);
     expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), ruleset: 2, rulesFrom: nextRound })).status).toBe(201);
     // ...and not when it came after.
     expect((await p.api('/solo/results', { ...body, id: crypto.randomUUID(), ruleset: 2, rulesFrom: dryAt })).status).toBe(422);
+    // The full history says the same, and a history that makes no sense is refused.
+    const history = (rulesLog: unknown) => p.api('/solo/results', { ...body, id: crypto.randomUUID(), ruleset: 3, rulesLog });
+    expect((await history([{ from: 0, ruleset: 1 }, { from: nextRound, ruleset: 2 }, { from: actions.length, ruleset: 3 }])).status).toBe(201);
+    expect((await history([{ from: 0, ruleset: 1 }, { from: dryAt, ruleset: 2 }])).status).toBe(422);
+    expect((await history([{ from: 0, ruleset: 2 }, { from: 5, ruleset: 1 }])).status).toBe(422);
+    expect((await history([{ from: 3, ruleset: 1 }])).status).toBe(422);
+    expect((await history('nonsense')).status).toBe(422);
   });
 });
 

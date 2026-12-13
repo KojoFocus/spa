@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { DIFFICULTIES } from '../ai/bot';
-import { adoptRules, applyAction, createMatch, LEGACY_RULES, RuleError, type Action, type GameEvent } from '../engine';
+import { replayUnder, RuleError, rulesSteps, type Action } from '../engine';
 import { parseAction } from '../engine/validate';
 import {
   cleanName,
@@ -218,30 +218,19 @@ export function apiRouter(database: Database, manager: RoomManager): Router {
       const seed = Number(b.seed);
       const target = Number(b.target);
       if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isInteger(target) || target < 1) throw new HttpError(400, 'Invalid result.');
-      let state;
-      const events: GameEvent[] = [];
+      let replayed;
       try {
         const actions: Action[] = b.actions.map((a: { seat?: unknown }) => {
           if (a?.seat !== 0 && a?.seat !== 1) throw new RuleError('badAction', 'Invalid seat');
           return parseAction(a, a.seat as 0 | 1);
         });
-        // Saves without `ruleset: 2` were played when any card could be dried. With `rulesFrom`, the match began
-        // under those rules and moved to the current ones at that action.
-        const current = b.ruleset === 2;
-        const from = current && Number.isInteger(b.rulesFrom) && b.rulesFrom > 0 && b.rulesFrom <= actions.length ? (b.rulesFrom as number) : 0;
-        const start = createMatch({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt', rules: current && !from ? undefined : LEGACY_RULES });
-        state = start.state;
-        events.push(...start.events);
-        for (const [i, a] of actions.entries()) {
-          if (from && i === from) state = adoptRules(state);
-          const step = applyAction(state, a);
-          state = step.state;
-          events.push(...step.events);
-        }
+        // Each part of the match is checked against the rules it was played under.
+        replayed = replayUnder({ target, seed, opening: b.opening === 'dealer' ? 'dealer' : 'dealt' }, actions, rulesSteps(b));
       } catch (e) {
         if (e instanceof RuleError) throw new HttpError(422, 'The match log could not be verified.');
         throw e;
       }
+      const { state, events } = replayed;
       if (state.phase !== 'matchEnd') throw new HttpError(422, 'The match is not finished.');
       const startedAt = new Date(Number(b.startedAt) || Date.now());
       const endedAt = new Date(Math.min(Date.now(), Number(b.finishedAt) || Date.now()));

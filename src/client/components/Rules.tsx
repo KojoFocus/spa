@@ -14,8 +14,9 @@ export function RulesSheet({ open, onClose }: { open: boolean; onClose: () => vo
           Follow the led suit if you can. Drag a card to the table, or tap it twice. The trick winner leads next.
         </Rule>
         <Rule title="Scoring">
-          Winning the last trick with a 6 scores 3, a 7 scores 2 (1 if it cuts a 6), anything else 1. Win the last tricks with 6s in a row, or 7s
-          in a row, and each one counts. A 6 and a 7 mixed: only the last counts.
+          Winning the last trick with a 6 scores 3, a 7 scores 2, anything else 1. Win the last tricks with 6s in a row, or 7s
+          in a row, and each one counts. A 6 and a 7 mixed: only the last counts. A 7 that cuts a 6 is like any other card: no reward, even when
+          dried, and a run stops there.
         </Rule>
         <Rule title="Dry">
           Before a trick begins, declare the sixes and sevens you will finish with. Your opponent sees only the first. Win the last tricks with them, in any

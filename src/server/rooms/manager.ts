@@ -9,7 +9,7 @@ import {
   normaliseTarget,
   other,
   parseAction,
-  predatesDryRule,
+  predatesCurrentRules,
   redactEvent,
   RuleError,
   viewFor,
@@ -145,8 +145,8 @@ export class RoomManager {
     if (!rows.length || rows[0].status === 'closed') return null;
     const room = rows[0].snapshot as Room;
     if (room.v !== 1) return null;
-    // Matches stored before the sixes-and-sevens dry rule move to it on load.
-    for (const t of room.tables ?? []) if (t.state && predatesDryRule(t.state)) t.state = adoptRules(t.state);
+    // Matches stored before one of the current rules move to them on load. Scores so far stand.
+    for (const t of room.tables ?? []) if (t.state && predatesCurrentRules(t.state)) t.state = adoptRules(t.state);
     return room;
   }
 

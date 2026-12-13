@@ -35,6 +35,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | Opening: the first dealer shuffles and deals round 1 (`opening: 'dealer'`); others wait; replay | ✅ | `deck-deal.test.ts`, `tests/server/integration.test.ts` |
 | Follow suit not enforced; off-suit cannot win; trick winner leads | ✅ | `tricks-scoring.test.ts` |
 | Final-trick scoring, 7 cutting 6, same-rank low-card chain (mixed 6/7 counts the most recent) | ✅ | same |
+| A 7 that cuts a 6 counts like any other card, dried or not; matches in progress (solo saves, online rooms) keep their scores and move to it from their next action | ✅ | `tricks-scoring.test.ts`, `dry.test.ts`, `rulesets.test.ts`, `solo-store.test.ts`, server integration |
 | Dry: ordered declaration, exposure, same-suit rule, withdraw, timing window | ✅ | `dry.test.ts` |
 | Dry scoring: single, double, triple, quadruple, out-of-order, failure | ✅ | same |
 | Dry limited to sixes and sevens (engine, bots, dry selection); matches in progress before the rule (solo saves, online rooms) move to it from their next action, dropping a high-card dry | ✅ | `dry.test.ts`, `bots.test.ts`, `solo-store.test.ts`, server integration |
@@ -49,9 +50,9 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 |---|---|---|
 | Bots cannot cheat (decisions depend only on the redacted view) | ✅ | `tests/ai/bots.test.ts` |
 | Four profiles with distinct memory, search, detection and error rates | ✅ | same |
-| Strength ordering: Intermediate beats Beginner 65%, Expert beats Intermediate 73%, Master beats Expert 59% (arena, 200 matches to 10, with the sixes-and-sevens dry) | ✅ | `bots.test.ts` checks the first two; `scripts/bot-arena.ts` |
+| Strength ordering, with the computer drying before the first trick (matches to 10): Intermediate beats Beginner 63% (2000 matches; 62.6% before the change), Expert beats Intermediate 78% and Master beats Beginner 87% (arena, 200), Master edges Expert 53.5% over 400 (51.5% before the change, same matches) | ✅ | `bots.test.ts` checks the first two; `scripts/bot-arena.ts` |
 | Ogban detection from public cards; deliberate Ogban at Master (rare) | ✅ detection, 🟡 tactical Ogban | same |
-| Bots dry (heuristic and search-based) | ✅ | same |
+| Bots dry once, before the first trick of a round, so the dry is on the table all round (Beginner at random; Intermediate its best six or seven, given up when it stops looking like the best closer; Expert and Master weigh every set of up to three sixes and sevens over sampled deals) | ✅ | same |
 
 ### Client
 | Feature | Status | Evidence |
@@ -65,7 +66,7 @@ Test totals: **92 Vitest tests** (engine, AI, brackets and teams, server integra
 | Opponent card flight and flip; trick slides to the pile; earlier rounds face down; summary after the last trick | 👁 | screenshots |
 | Stock on the table; riffle shuffle and 3-3-2-2 deal shown to both players, own cards turn over as they land | ✅ opening, 👁 frames | `e2e/solo.spec.ts`; frame captures at three sizes |
 | Card-table sounds: a played card (and the last-card slam) and a dealt card are real recordings (Kenney's Casino Audio, CC0, `src/client/public/sounds`); the riffle, trick sweep and Ogban knock are made with Web Audio, which also stands in until the recordings load | 👁 | rendered offline and measured (levels match the made sounds; no clipping); listening test pending |
-| Opponent's dry set aside on the table beside their side of the trick (first card face up, the rest face down): the cards travel there from their hand, play waits about three seconds (the status names the shown card), and each dried card moves from there onto the trick when played, ringed in gold with a Dry tag (either player's); the round summary shows every dry's cards; against the computer, the player's lead waits while it decides | 👁 (opponent's dried cards in playing order: `dry.test.ts`) | frame captures of crafted saves at six screen sizes (no overlap with the deck or the played pile) |
+| Opponent's dry set aside on the table beside their side of the trick (first card face up, the rest face down): the cards travel there from their hand, play waits about three seconds (the status names the shown card), and each dried card moves from there onto the trick when played, ringed in gold with a Dry tag (either player's); the round summary shows every dry's cards; against the computer, the player's lead in the first trick waits while it decides | 👁 (opponent's dried cards in playing order: `dry.test.ts`) | frame captures of crafted saves at six screen sizes (no overlap with the deck or the played pile) |
 | Ogban replay: the trick not followed and the later card of that suit, with Replay | ✅ | `ogban.test.ts` (evidence), `e2e/solo.spec.ts` |
 | Dry UI (ordered selection, exposure, withdraw, dried cards draggable) | ✅ declare and withdraw, 👁 the rest | e2e |
 | Ogban sheet (+3/−3), unproven claim refused | ✅ | e2e |

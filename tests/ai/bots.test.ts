@@ -88,8 +88,9 @@ describe('computer opponents', () => {
       if (s.winner === (flip ? 1 : 0)) expertWins++;
     }
     expect(expertWins / n).toBeGreaterThan(0.6);
+    // About 63% over 2000 matches. 600 keeps the check well clear of luck (one standard error is 2%).
     let interWins = 0;
-    const m = 80;
+    const m = 600;
     for (let i = 0; i < m; i++) {
       const flip = i % 2 === 1;
       const s = botMatch(flip ? ['beginner', 'intermediate'] : ['intermediate', 'beginner'], 5000 + i, 10);
@@ -135,23 +136,50 @@ describe('computer opponents', () => {
     expect(misses).toBeLessThan(50);
   });
 
-  it('dries a likely final six (Expert/Master)', () => {
-    // Bot (seat 0) won trick 4 and leads its last card, the 6 of clubs: a dry doubles its 3 points.
-    let s = setup({ hands: [['KH', 'QH', 'JH', 'TH', '6C'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
+  it('dries before the first trick, so the dry is on the table all round, and never later', () => {
+    // Cards nobody can beat (three aces and the top spade) to keep the lead, and the 6 of clubs to finish with.
+    const hands: [string[], string[]] = [['AH', 'AD', 'AC', 'KS', '6C'], ['7H', '8H', '9H', '6D', '7S']];
+    for (const level of ['intermediate', 'expert', 'master'] as Difficulty[]) {
+      // Leading the first trick, and also when the opponent is about to lead it.
+      for (const starter of [0, 1] as Seat[]) {
+        const s = setup({ hands, starter });
+        const d = decide(viewFor(s, 0), level, newBotMemory(), mulberry(2));
+        expect(d.action, `${level}, starter ${starter}`).toEqual({ type: 'dry', seat: 0, cards: ['6C'] });
+      }
+    }
+    // Not drying before the first trick means no dry this round, even leading the last trick with the six.
+    let s = setup({ hands, starter: 0 });
     for (const [a, b] of [
-      ['KH', '7H'],
-      ['QH', '8H'],
-      ['JH', '9H'],
-      ['TH', '6D'],
+      ['AH', '7H'],
+      ['AD', '6D'],
+      ['AC', '8H'],
+      ['KS', '7S'],
     ])
       s = applyAction(applyAction(s, { type: 'play', seat: 0, card: a }).state, { type: 'play', seat: 1, card: b }).state;
-    const d = decide(viewFor(s, 0), 'master', newBotMemory(), mulberry(2));
-    expect(d.action).toEqual({ type: 'dry', seat: 0, cards: ['6C'] });
+    for (const level of ['beginner', 'intermediate', 'expert', 'master'] as Difficulty[]) {
+      for (let i = 0; i < 5; i++) expect(decide(viewFor(s, 0), level, newBotMemory(), mulberry(i)).action).toEqual({ type: 'play', seat: 0, card: '6C' });
+    }
+  });
+
+  it('keeps its dried card for the end', () => {
+    let s = setup({ hands: [['AH', 'AD', 'AC', 'KS', '6C'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
+    s = applyAction(s, { type: 'dry', seat: 0, cards: ['6C'] }).state;
+    // Beginners sometimes play at random, so only the stronger levels are held to it.
+    for (const level of ['intermediate', 'expert', 'master'] as Difficulty[]) {
+      for (let i = 0; i < 5; i++) {
+        const d = decide(viewFor(s, 0), level, newBotMemory(), mulberry(i));
+        expect(d.action?.type).toBe('play');
+        if (d.action?.type === 'play') expect(d.action.card).not.toBe('6C');
+      }
+    }
   });
 
   it('never dries a card above seven, even a sure winner', () => {
     // The last ace of clubs cannot lose, but only sixes and sevens can be dried.
     let s = setup({ hands: [['KH', 'QH', 'JH', 'TH', 'AC'], ['7H', '8H', '9H', '6D', '7S']], starter: 0 });
+    for (const level of ['beginner', 'intermediate', 'expert', 'master'] as Difficulty[]) {
+      for (let i = 0; i < 5; i++) expect(decide(viewFor(s, 0), level, newBotMemory(), mulberry(i)).action?.type).toBe('play');
+    }
     for (const [a, b] of [
       ['KH', '7H'],
       ['QH', '8H'],

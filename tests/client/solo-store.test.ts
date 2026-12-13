@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newBotMemory } from '../../src/ai/bot';
-import { applyAction, createMatch, LEGACY_RULES, rank, type Action, type MatchState } from '../../src/engine';
+import { applyAction, createMatch, CURRENT_RULESET, rank, RULESETS, type Action, type MatchState } from '../../src/engine';
 
 // The solo store keeps the match in localStorage: a small in-memory stand-in.
 const mem = new Map<string, string>();
@@ -17,7 +17,7 @@ const { loadSolo, replaySolo } = await import('../../src/client/solo/store');
 
 /** A match begun when any card could be dried: plays to the first trick of play, optionally drying a high card. */
 function legacyLog(highDry: boolean): { actions: Action[]; state: MatchState } {
-  let s = createMatch({ target: 20, seed: 5, opening: 'dealer', rules: LEGACY_RULES }).state;
+  let s = createMatch({ target: 20, seed: 5, opening: 'dealer', rules: RULESETS[1] }).state;
   const actions: Action[] = [];
   const act = (a: Action) => {
     s = applyAction(s, a).state;
@@ -35,15 +35,34 @@ function store(actions: Action[]) {
   localStorage.setItem('spa.solo.current', JSON.stringify(save));
 }
 
-describe('solo saves from before the sixes-and-sevens dry', () => {
+describe('solo saves from before a rule change', () => {
   beforeEach(() => mem.clear());
 
-  it('move to the current rules from the start when nothing in them breaks the rule', () => {
-    store(legacyLog(false).actions);
+  it('move to the current rules from the next action, once', () => {
+    const { actions } = legacyLog(false);
+    store(actions);
     const s = loadSolo()!;
-    expect(s.ruleset).toBe(2);
-    expect(s.rulesFrom).toBeUndefined();
-    expect(replaySolo(s).rules.dryLowCardsOnly).toBe(true);
+    expect(s.ruleset).toBe(CURRENT_RULESET);
+    expect(s.rulesLog).toEqual([
+      { from: 0, ruleset: 1 },
+      { from: actions.length, ruleset: CURRENT_RULESET },
+    ]);
+    expect(replaySolo(s).rules).toMatchObject({ dryLowCardsOnly: true, cutSevenPlain: true });
+    localStorage.setItem('spa.solo.current', JSON.stringify(s));
+    expect(loadSolo()).toEqual(s);
+  });
+
+  it('keep every earlier move of the rules', () => {
+    // Begun on version 1, moved to version 2 at action 1, loaded now.
+    const { actions } = legacyLog(false);
+    store(actions);
+    const raw = JSON.parse(localStorage.getItem('spa.solo.current')!);
+    localStorage.setItem('spa.solo.current', JSON.stringify({ ...raw, ruleset: 2, rulesFrom: 1 }));
+    expect(loadSolo()!.rulesLog).toEqual([
+      { from: 0, ruleset: 1 },
+      { from: 1, ruleset: 2 },
+      { from: actions.length, ruleset: CURRENT_RULESET },
+    ]);
   });
 
   it('move to the current rules from the next action, dropping a high-card dry on the table', () => {
@@ -51,8 +70,7 @@ describe('solo saves from before the sixes-and-sevens dry', () => {
     expect(state.dry[1]).not.toBeNull();
     store(actions);
     const s = loadSolo()!;
-    expect(s.ruleset).toBe(2);
-    expect(s.rulesFrom).toBe(actions.length);
+    expect(s.ruleset).toBe(CURRENT_RULESET);
     const now = replaySolo(s);
     expect(now.rules.dryLowCardsOnly).toBe(true);
     expect(now.dry[1]).toBeNull();

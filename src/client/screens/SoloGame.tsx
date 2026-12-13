@@ -58,17 +58,17 @@ function SoloMatch({ initial, onReplace }: { initial: SoloSave; onReplace: (s: S
   const [thinking, setThinking] = useState(false);
   // True while the table shows a shuffle, a deal or a dry: the computer waits for it, as a person would.
   const [busy, setBusy] = useState(false);
-  // Before the player leads a trick, the computer may still declare a dry (it only does with three cards or fewer).
-  // The player's lead waits until it has decided, so a dry is always on the table before the trick begins.
+  // The computer decides its dry once, before the first trick of a round. When the player leads that trick, the lead
+  // waits until it has decided, so its dry is on the table for the whole round.
   const dryKey = `${state.round}:${state.tricks.length}`;
   const [dryChecked, setDryChecked] = useState<string | null>(null);
   const mayDry =
     state.phase === 'play' &&
     state.turn === HUMAN &&
+    state.tricks.length === 0 &&
     state.trick.cards.every((c) => c === null) &&
     !state.dry[BOT] &&
-    state.hands[BOT].length > 0 &&
-    state.hands[BOT].length <= 3;
+    state.hands[BOT].length > 0;
   const holdForDry = mayDry && dryChecked !== dryKey;
   const toast = useToast();
   const workerRef = useRef<Worker | null>(null);

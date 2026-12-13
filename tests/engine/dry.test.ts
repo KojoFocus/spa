@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adoptRules, applyAction, arrangeDry, DEFAULT_RULES, predatesDryRule, scoreRound, validDryOrder, viewFor, type CardId, type Seat, type TrickRecord } from '../../src/engine';
+import { adoptRules, applyAction, arrangeDry, DEFAULT_RULES, predatesCurrentRules, scoreRound, validDryOrder, viewFor, type CardId, type Seat, type TrickRecord } from '../../src/engine';
 import { playTricks, setup } from '../helpers';
 
 const T = (leader: Seat, c0: CardId, c1: CardId, winner: Seat): TrickRecord => ({ leader, cards: [c0, c1], winner });
@@ -13,10 +13,33 @@ const filler = (n: number): TrickRecord[] =>
 const dry = (cards: CardId[]) => ({ cards, beforeTrick: 5 - cards.length });
 
 describe('dry scoring', () => {
-  it('single dry: six = 6, seven = 4, seven cutting a six = 2', () => {
+  it('single dry: six = 6, seven = 4', () => {
     expect(scoreRound([...filler(4), T(0, '6H', '9C', 0)], [dry(['6H']), null], DEFAULT_RULES).points).toBe(6);
     expect(scoreRound([...filler(4), T(0, '7H', '9C', 0)], [dry(['7H']), null], DEFAULT_RULES).points).toBe(4);
-    expect(scoreRound([...filler(4), T(1, '7H', '6H', 0)], [dry(['7H']), null], DEFAULT_RULES).points).toBe(2);
+  });
+
+  it('a dried seven that cuts a six earns nothing as a dry: only the last card counts', () => {
+    // Trick 4: dried 7♥ cuts 6♥. Trick 5: dried 6♣. Only the 6♣ counts, doubled.
+    const cutFirst = [...filler(3), T(1, '7H', '6H', 0), T(0, '6C', '9D', 0)];
+    const r = scoreRound(cutFirst, [dry(['7H', '6C']), null], DEFAULT_RULES);
+    expect(r.points).toBe(6);
+    expect(r.drySuccess).toBe(true);
+    expect(r.lines.reduce((a, l) => a + l.points, 0)).toBe(6);
+    expect(r.lines[0]).toEqual({ label: 'Dry · 7♥ (cuts a 6)', points: 0 });
+    // The same with a dried seven to finish: 4.
+    expect(scoreRound([...filler(3), T(1, '7H', '6H', 0), T(0, '7C', '9D', 0)], [dry(['7H', '7C']), null], DEFAULT_RULES).points).toBe(4);
+    // A dry trick before the cut does not count either: like any other card, the 7 ends the run.
+    expect(
+      scoreRound([...filler(2), T(0, '6S', '9H', 0), T(1, '7H', '6H', 0), T(0, '6C', '9D', 0)], [dry(['6S', '7H', '6C']), null], DEFAULT_RULES).points,
+    ).toBe(6);
+    // Cutting in the last trick: 1, like any other card, and the dry did not hold.
+    const last = scoreRound([...filler(4), T(1, '7H', '6H', 0)], [dry(['7H']), null], DEFAULT_RULES);
+    expect(last.points).toBe(1);
+    expect(last.drySuccess).toBe(false);
+    // The older scoring is still available for matches played under it.
+    const before = { ...DEFAULT_RULES, cutSevenPlain: false };
+    expect(scoreRound(cutFirst, [dry(['7H', '6C']), null], before).points).toBe(8);
+    expect(scoreRound([...filler(4), T(1, '7H', '6H', 0)], [dry(['7H']), null], before).points).toBe(2);
   });
 
   it('a six and a seven earn 10; two sixes 12; two sevens 8', () => {
@@ -101,7 +124,8 @@ describe('dry declarations', () => {
     expect(applyAction(any, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
     const stored = structuredClone(s);
     delete (stored.rules as { dryLowCardsOnly?: boolean }).dryLowCardsOnly;
-    expect(predatesDryRule(stored)).toBe(true);
+    expect(predatesCurrentRules(stored)).toBe(true);
+    expect(predatesCurrentRules(s)).toBe(false);
     expect(applyAction(stored, { type: 'dry', seat: 0, cards: ['AC'] }).state.dry[0]!.cards).toEqual(['AC']);
   });
 

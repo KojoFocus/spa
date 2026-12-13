@@ -151,9 +151,6 @@ export function replay(opts: MatchOptions, actions: readonly Action[]): MatchSta
   return s;
 }
 
-/** The rules a match stored before `dryLowCardsOnly` existed was played under: any card could be dried. */
-export const LEGACY_RULES: Partial<RuleConfig> = { dryLowCardsOnly: false };
-
 /**
  * Moves a match in progress to new rules from this point on. A dry declaration that the new rules would refuse is
  * dropped, as if withdrawn. Earlier tricks and scores stand.
@@ -164,8 +161,11 @@ export function adoptRules(state: MatchState, partial?: Partial<RuleConfig>): Ma
   return { ...state, rules, dry };
 }
 
-/** Whether a stored match predates `dryLowCardsOnly` (its rules lack the field). */
-export const predatesDryRule = (state: MatchState) => (state.rules as Partial<RuleConfig>).dryLowCardsOnly === undefined;
+/** Whether a stored match predates one of the current rules (its rules lack the field). */
+export const predatesCurrentRules = (state: MatchState) => {
+  const r = state.rules as Partial<RuleConfig>;
+  return r.dryLowCardsOnly === undefined || r.cutSevenPlain === undefined;
+};
 
 // ---------------------------------------------------------------- dealing and shuffling
 

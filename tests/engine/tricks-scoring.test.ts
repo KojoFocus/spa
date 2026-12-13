@@ -83,6 +83,21 @@ describe('final-trick scoring', () => {
     expect(scoreRound(round([T(0, '6S', 'QH', 0), T(0, '7S', 'KH', 0)]), [null, null], proto).points).toBe(5);
   });
 
+  it('a seven that cuts a six is like any other card: it adds nothing and stops a run', () => {
+    const score = (...tail: TrickRecord[]) => scoreRound(round(tail), [null, null], DEFAULT_RULES).points;
+    // 7♥ cuts 6♥ in trick 4, then a 7 or a 6 wins the last trick: the last card alone.
+    expect(score(T(1, '7H', '6H', 0), T(0, '7C', 'KS', 0))).toBe(2);
+    expect(score(T(1, '7H', '6H', 0), T(0, '6C', 'KS', 0))).toBe(3);
+    // A seven before the cut is cut off from the run.
+    expect(score(T(0, '7D', 'QS', 0), T(1, '7H', '6H', 0), T(0, '7C', 'KS', 0))).toBe(2);
+    // Cutting in the last trick: 1, with no run behind it.
+    expect(score(T(0, '7C', 'QS', 0), T(1, '7H', '6H', 0))).toBe(1);
+    // A led seven that a six falls on is not a cut.
+    expect(score(T(0, '7H', '6H', 0), T(0, '7C', 'KS', 0))).toBe(4);
+    // The older scoring is still available for matches played under it.
+    expect(scoreRound(round([T(1, '7H', '6H', 0), T(0, '7C', 'KS', 0)]), [null, null], { ...DEFAULT_RULES, cutSevenPlain: false }).points).toBe(3);
+  });
+
   it('does not chain when trick 4 was won with a high card or by the opponent', () => {
     expect(scoreRound(round([T(0, 'KH', '8S', 0), T(0, '6C', '8D', 0)]), [null, null], DEFAULT_RULES).points).toBe(3);
     expect(scoreRound(round([T(0, '6H', 'TH', 1), T(1, '6C', '8D', 0)]), [null, null], DEFAULT_RULES).points).toBe(3);

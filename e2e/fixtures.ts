@@ -1,5 +1,5 @@
 import { newBotMemory } from '../src/ai/bot';
-import { applyAction, createMatch, needsShuffle, nextDealer, provenOffense, suit, type Action, type MatchState } from '../src/engine';
+import { applyAction, createMatch, CURRENT_RULESET, needsShuffle, nextDealer, provenOffense, suit, type Action, type MatchState } from '../src/engine';
 
 /**
  * A solo save in which the computer (seat 1) fails to follow suit, plays that suit later, and the player claims Ogban.
@@ -36,7 +36,7 @@ export function ogbanSave(): string {
       act({ type: 'play', seat, card });
       if (provenOffense(s, 0)) {
         act({ type: 'ogban', seat: 0, penalty: 'deduct' });
-        const save = { v: 2, id: crypto.randomUUID(), seed, target: 20, difficulty: 'beginner', actions, memory: newBotMemory(), names: ['Tester', 'Ama'], startedAt: Date.now(), opening: 'dealer', ruleset: 2 };
+        const save = { v: 2, id: crypto.randomUUID(), seed, target: 20, difficulty: 'beginner', actions, memory: newBotMemory(), names: ['Tester', 'Ama'], startedAt: Date.now(), opening: 'dealer', ruleset: CURRENT_RULESET };
         return JSON.stringify(save);
       }
     }
